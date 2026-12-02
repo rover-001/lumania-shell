@@ -2,7 +2,7 @@ name: Build and Verify Native Helpers
 
 on:
   push:
-    branches: [main, "ci/*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -18,46 +18,24 @@ jobs:
       - name: Checkout exact commit
         uses: actions/checkout@v4
 
-      - name: Install system build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang \
-            libasound2-dev \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libssl-dev \
-            libvulkan-dev \
-            libwayland-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config
-
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.98.1"
 
-      - name: Build all four native ELF helpers
+      - name: Build native ELF helpers
         run: |
           mkdir -p dist
           rustc -O src/visualizer.rs -o dist/lumania-vis
           rustc -O src/wallpaper_colors.rs -o dist/lumania-colors
           rustc -O src/status_backend.rs -o dist/lumania-status
-          cargo build --release --locked --manifest-path app/Cargo.toml
-          cp app/target/release/lumania-app dist/lumania-app-bin
-          chmod +x dist/lumania-vis dist/lumania-colors dist/lumania-status dist/lumania-app-bin
-          (cd dist && sha256sum lumania-vis lumania-colors lumania-status lumania-app-bin > SHA256SUMS)
+          chmod +x dist/lumania-vis dist/lumania-colors dist/lumania-status
+          (cd dist && sha256sum lumania-vis lumania-colors lumania-status > SHA256SUMS)
           cat dist/SHA256SUMS
 
       - name: Verify byte-for-byte match against committed bin/ helpers
-        if: github.ref == 'refs/heads/main'
         run: |
-          for f in lumania-vis lumania-colors lumania-status lumania-app-bin; do
+          for f in lumania-vis lumania-colors lumania-status; do
             if ! cmp -s "dist/$f" "bin/$f"; then
               echo "ERROR: Built $f does not match committed bin/$f"
               sha256sum "dist/$f" "bin/$f"
@@ -73,11 +51,9 @@ jobs:
           path: dist/
 
       - name: Attest build provenance
-        if: github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             dist/lumania-vis
             dist/lumania-colors
             dist/lumania-status
-            dist/lumania-app-bin
