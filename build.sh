@@ -13,7 +13,7 @@ echo "Compiling native System Status & Network Engine..."
 rustc -O src/status_backend.rs -o bin/lumania-status
 
 echo "Compiling native GPUI Settings & Update App..."
-cargo build --release --manifest-path app/Cargo.toml
+cargo build --release --locked --manifest-path app/Cargo.toml
 cp app/target/release/lumania-app bin/lumania-app-bin
 chmod +x bin/lumania-app-bin
 

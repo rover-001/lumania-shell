@@ -38,19 +38,41 @@ Item {
   // Session & Power Actions (Clean typography, outline icons, no blocky blobs)
   // -------------------------------------------------------------------------
   readonly property var sessionActions: [
-    { id: "lock", glyph: "\uf023", label: "Lock", command: ["omarchy-system-lock"], hoverBg: Qt.rgba(255, 255, 255, 0.16) },
-    { id: "suspend", glyph: "\uF186", label: "Suspend", command: ["systemctl", "suspend"], hoverBg: Qt.rgba(255, 255, 255, 0.16) },
-    { id: "hibernate", glyph: "\uF2DC", label: "Hibernate", command: ["systemctl", "hibernate"], hoverBg: Qt.rgba(255, 255, 255, 0.16) }
+    { id: "lock", glyph: "\uf023", label: "Lock", command: ["omarchy-system-lock"], requiresConfirm: false, hoverBg: Qt.rgba(255, 255, 255, 0.16) },
+    { id: "suspend", glyph: "\uF186", label: "Suspend", command: ["systemctl", "suspend"], requiresConfirm: true, hoverBg: Qt.rgba(255, 255, 255, 0.24) },
+    { id: "hibernate", glyph: "\uF2DC", label: "Hibernate", command: ["systemctl", "hibernate"], requiresConfirm: true, hoverBg: Qt.rgba(255, 255, 255, 0.24) }
   ]
 
   readonly property var powerActions: [
-    { id: "restart", glyph: "\uF021", label: "Restart", command: ["systemctl", "reboot"], hoverBg: Qt.rgba(245, 175, 45, 0.28) },
-    { id: "poweroff", glyph: "\uF011", label: "Power off", command: ["systemctl", "poweroff"], hoverBg: Qt.rgba(235, 75, 75, 0.32) }
+    { id: "restart", glyph: "\uF021", label: "Restart", command: ["systemctl", "reboot"], requiresConfirm: true, hoverBg: Qt.rgba(245, 175, 45, 0.34) },
+    { id: "poweroff", glyph: "\uF011", label: "Power off", command: ["systemctl", "poweroff"], requiresConfirm: true, hoverBg: Qt.rgba(235, 75, 75, 0.38) }
   ]
 
-  function runPowerAction(command) {
-    if (!command) return
-    Quickshell.execDetached(command)
+  property string armedActionId: ""
+
+  Timer {
+    id: confirmResetTimer
+    interval: 3000
+    repeat: false
+    onTriggered: root.armedActionId = ""
+  }
+
+  function triggerAction(action) {
+    if (!action || !action.command) return
+    if (!action.requiresConfirm) {
+      root.armedActionId = ""
+      confirmResetTimer.stop()
+      Quickshell.execDetached(action.command)
+      return
+    }
+    if (root.armedActionId === action.id) {
+      root.armedActionId = ""
+      confirmResetTimer.stop()
+      Quickshell.execDetached(action.command)
+    } else {
+      root.armedActionId = action.id
+      confirmResetTimer.restart()
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -82,6 +104,12 @@ Item {
   readonly property bool isPointerOver: notchHover.hovered || edgeTriggerHover.hovered
 
   readonly property real targetReveal: (!root.hasOpenApps || root.isPointerOver) ? 1.0 : 0.0
+  onTargetRevealChanged: {
+    if (targetReveal < 0.5 && root.armedActionId !== "") {
+      root.armedActionId = ""
+      confirmResetTimer.stop()
+    }
+  }
   property real revealProgress: targetReveal
 
   Behavior on revealProgress {
@@ -273,20 +301,24 @@ Item {
             }
           }
 
-          // Subtle squircle highlight on hover only; ZERO surrounding square at rest
+          // Subtle squircle highlight on hover or armed state; ZERO surrounding square at rest
+          readonly property bool isArmed: root.armedActionId === modelData.id
+
           Rectangle {
             anchors.fill: parent
             radius: root.itemRadius
-            color: sessionBtn.isHovered ? modelData.hoverBg : "transparent"
+            color: (parent.isArmed || sessionBtn.isHovered) ? modelData.hoverBg : "transparent"
+            border.width: parent.isArmed ? 1 : 0
+            border.color: Qt.rgba(255, 255, 255, 0.72)
             Behavior on color { ColorAnimation { duration: 150 } }
           }
 
           Text {
             anchors.centerIn: parent
-            text: modelData.glyph
+            text: parent.isArmed ? "\uf00c" : modelData.glyph
             font.family: root.iconFont
             font.pixelSize: 14
-            color: sessionBtn.isHovered ? root.textColor : Qt.rgba(root.textColor.r, root.textColor.g, root.textColor.b, 0.88)
+            color: (parent.isArmed || sessionBtn.isHovered) ? root.textColor : Qt.rgba(root.textColor.r, root.textColor.g, root.textColor.b, 0.88)
             renderType: Text.NativeRendering
           }
 
@@ -297,7 +329,7 @@ Item {
 
           TapHandler {
             id: sessionTap
-            onTapped: root.runPowerAction(modelData.command)
+            onTapped: root.triggerAction(modelData)
           }
         }
       }
@@ -333,20 +365,24 @@ Item {
             }
           }
 
-          // Subtle squircle highlight on hover only; ZERO surrounding square at rest
+          // Subtle squircle highlight on hover or armed state; ZERO surrounding square at rest
+          readonly property bool isArmed: root.armedActionId === modelData.id
+
           Rectangle {
             anchors.fill: parent
             radius: root.itemRadius
-            color: powerBtn.isHovered ? modelData.hoverBg : "transparent"
+            color: (parent.isArmed || powerBtn.isHovered) ? modelData.hoverBg : "transparent"
+            border.width: parent.isArmed ? 1 : 0
+            border.color: Qt.rgba(255, 255, 255, 0.72)
             Behavior on color { ColorAnimation { duration: 150 } }
           }
 
           Text {
             anchors.centerIn: parent
-            text: modelData.glyph
+            text: parent.isArmed ? "\uf00c" : modelData.glyph
             font.family: root.iconFont
             font.pixelSize: 14
-            color: powerBtn.isHovered ? root.textColor : Qt.rgba(root.textColor.r, root.textColor.g, root.textColor.b, 0.88)
+            color: (parent.isArmed || powerBtn.isHovered) ? root.textColor : Qt.rgba(root.textColor.r, root.textColor.g, root.textColor.b, 0.88)
             renderType: Text.NativeRendering
           }
 
@@ -357,7 +393,7 @@ Item {
 
           TapHandler {
             id: powerTap
-            onTapped: root.runPowerAction(modelData.command)
+            onTapped: root.triggerAction(modelData)
           }
         }
       }

@@ -551,6 +551,17 @@ Item {
                 targetInput: wifiPasswordInput
               }
 
+              // Intercept native middle-button PRIMARY paste so it cannot bypass BoundedPaste.
+              MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.MiddleButton
+                onPressed: function(mouse) {
+                  mouse.accepted = true
+                  wifiPasswordInput.forceActiveFocus()
+                  wifiPasswordPaste.paste(true)
+                }
+              }
+
               Keys.onPressed: function(event) {
                 var controlPaste = (event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V
                 var insertPaste = (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_Insert
