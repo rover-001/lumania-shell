@@ -892,6 +892,7 @@ Item {
   LumaniaTrayMenu {
     anchorItem: shellMenuButton
     bar: pluginBarFacade
+    barWidgetRegistry: root.barWidgetRegistry
     frameConfig: root.frameConfig
     open: root.shellMenuOpen
     onDismissed: root.shellMenuOpen = false

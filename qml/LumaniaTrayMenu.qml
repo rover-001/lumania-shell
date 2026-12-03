@@ -12,6 +12,7 @@ Item {
   required property var frameConfig
   property var anchorItem: null
   property var bar: null
+  property var barWidgetRegistry: null
   property bool open: false
   signal dismissed()
   property string page: "settings"
@@ -46,9 +47,78 @@ Item {
       cornerStyle: "squircle",
       cornerRadius: 16,
       islandBodyWidth: 206,
+      showNowPlaying: true,
+      islandWidgets: [],
       wallpaperInstantSwitch: false,
       wallpaperMaxVisibleThumbs: 4
     }
+  }
+
+  function availableIslandWidgetList() {
+    var reg = (root.barWidgetRegistry && root.barWidgetRegistry.widgets) ? root.barWidgetRegistry.widgets : ({})
+    var regRev = root.barWidgetRegistry ? root.barWidgetRegistry.revision : 0
+    void(regRev)
+    var configured = Array.isArray(root.settings.islandWidgets) ? root.settings.islandWidgets : []
+    var result = []
+    var seen = ({})
+
+    // Configured widgets first (preserving user order)
+    for (var i = 0; i < configured.length; i++) {
+      var c = configured[i]
+      if (!c || !c.id) continue
+      var cid = String(c.id)
+      seen[cid] = true
+      var meta = (reg[cid] && reg[cid].metadata) ? reg[cid].metadata : ({})
+      result.push({
+        id: cid,
+        title: String(meta.displayName || meta.name || cid),
+        enabled: c.enabled !== false,
+        configuredIndex: i
+      })
+    }
+
+    // Remaining registered Omarchy bar-widgets
+    var ids = Object.keys(reg).sort()
+    for (var j = 0; j < ids.length; j++) {
+      var id = ids[j]
+      if (seen[id] || id === "lumania.island") continue
+      var rmeta = (reg[id] && reg[id].metadata) ? reg[id].metadata : ({})
+      result.push({
+        id: id,
+        title: String(rmeta.displayName || rmeta.name || id),
+        enabled: false,
+        configuredIndex: -1
+      })
+    }
+    return result
+  }
+
+  function toggleIslandWidget(widgetId) {
+    var current = Array.isArray(root.settings.islandWidgets) ? root.settings.islandWidgets.slice() : []
+    var found = false
+    for (var i = 0; i < current.length; i++) {
+      if (current[i] && current[i].id === widgetId) {
+        current[i] = { id: widgetId, enabled: current[i].enabled === false }
+        found = true
+        break
+      }
+    }
+    if (!found) current.push({ id: widgetId, enabled: true })
+    root.setSetting("islandWidgets", current)
+  }
+
+  function moveIslandWidget(widgetId, delta) {
+    var current = Array.isArray(root.settings.islandWidgets) ? root.settings.islandWidgets.slice() : []
+    var idx = -1
+    for (var i = 0; i < current.length; i++) {
+      if (current[i] && current[i].id === widgetId) { idx = i; break }
+    }
+    if (idx < 0) return
+    var nextIdx = idx + delta
+    if (nextIdx < 0 || nextIdx >= current.length) return
+    var item = current.splice(idx, 1)[0]
+    current.splice(nextIdx, 0, item)
+    root.setSetting("islandWidgets", current)
   }
 
   function loadSettings() {
@@ -554,6 +624,76 @@ Item {
                 muted: root.muted
                 fontFamily: root.fontFamily
                 onChosen: function(value) { root.setSetting("islandBodyWidth", value) }
+              }
+              RowLayout {
+                width: parent.width
+                Text { Layout.fillWidth: true; text: "Now playing display"; color: root.muted; font.family: root.fontFamily; font.pixelSize: 10 }
+                Rectangle {
+                  Layout.preferredWidth: 42; Layout.preferredHeight: 24; radius: 12
+                  color: root.settings.showNowPlaying !== false ? root.accent : Qt.rgba(1, 1, 1, 0.14)
+                  Rectangle { width: 18; height: 18; radius: 9; y: 3; x: root.settings.showNowPlaying !== false ? 21 : 3; color: "white" }
+                  MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.setSetting("showNowPlaying", root.settings.showNowPlaying === false) }
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            width: parent.width
+            height: islandWidgetsSection.implicitHeight + 20
+            radius: 12
+            color: root.card
+            border.width: 1
+            border.color: root.line
+            Column {
+              id: islandWidgetsSection
+              x: 10; y: 10
+              width: parent.width - 20
+              spacing: 6
+              Text { text: "Island Widgets"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: 12; font.bold: true }
+              Text {
+                visible: islandWidgetsRepeater.count === 0
+                text: "No bar widgets registered."
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: 10
+              }
+              Repeater {
+                id: islandWidgetsRepeater
+                model: root.availableIslandWidgetList()
+                delegate: RowLayout {
+                  required property var modelData
+                  width: islandWidgetsSection.width
+                  spacing: 6
+                  Text {
+                    Layout.fillWidth: true
+                    text: modelData.title
+                    color: modelData.enabled ? root.foreground : root.muted
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                  }
+                  Rectangle {
+                    visible: modelData.configuredIndex > 0
+                    Layout.preferredWidth: 20; Layout.preferredHeight: 20; radius: 6
+                    color: Qt.rgba(1, 1, 1, 0.10)
+                    Text { anchors.centerIn: parent; text: "↑"; color: root.foreground; font.pixelSize: 10 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.moveIslandWidget(modelData.id, -1) }
+                  }
+                  Rectangle {
+                    visible: modelData.configuredIndex >= 0 && modelData.configuredIndex < (Array.isArray(root.settings.islandWidgets) ? root.settings.islandWidgets.length - 1 : -1)
+                    Layout.preferredWidth: 20; Layout.preferredHeight: 20; radius: 6
+                    color: Qt.rgba(1, 1, 1, 0.10)
+                    Text { anchors.centerIn: parent; text: "↓"; color: root.foreground; font.pixelSize: 10 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.moveIslandWidget(modelData.id, 1) }
+                  }
+                  Rectangle {
+                    Layout.preferredWidth: 34; Layout.preferredHeight: 20; radius: 10
+                    color: modelData.enabled ? root.accent : Qt.rgba(1, 1, 1, 0.14)
+                    Rectangle { width: 14; height: 14; radius: 7; y: 3; x: modelData.enabled ? 17 : 3; color: "white" }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleIslandWidget(modelData.id) }
+                  }
+                }
               }
             }
           }

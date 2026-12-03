@@ -118,9 +118,32 @@ omarchy-shell lumania.control status wifi   # or bluetooth, audio
 
 ## Configuration
 
-Colors, frame thickness, corner radii and panel sizes live in `qml/FrameConfig.qml`. Set `dynamicWallpaperColor: false` there to use the fixed `borderColor` / `textColor` instead of wallpaper-derived colors.
+Colors, frame thickness, corner radii and panel sizes live in `qml/FrameConfig.qml` and `~/.config/omarchy/lumania.json` (managed via Lumania Settings or the tray menu). Set `dynamicWallpaperColor: false` to use the fixed `borderColor` / `textColor` instead of wallpaper-derived colors.
 
 After editing, run `omarchy restart shell`. If you change a `.rs` file, re-run `./build.sh`.
+
+## Dynamic Island widgets & now-playing
+
+Both options are configurable in **Lumania Settings** (`lumania-settings`) and the **tray menu** (saved in `~/.config/omarchy/lumania.json` and applied live):
+
+- **Now Playing Display (`showNowPlaying`)**: Toggle whether the resting island shows album art and the audio visualizer. When `false`, the resting island keeps showing the clock/timer/widgets while media playback and hover controls remain available.
+- **Island Widgets (`islandWidgets`)**: Ordered array of `{ "id": "<widget-id>", "enabled": true }` entries. Any enabled Omarchy `bar-widget` plugin (`barWidgetRegistry`) can be added, disabled, or reordered into the island's resting bar and expanded hover page.
+
+### Island Widget Extension API
+
+Custom island-native widgets can also be placed in `~/.config/omarchy/lumania-widgets/<widget-id>/Widget.qml` with an optional `manifest.json`:
+
+```json
+{
+  "id": "my.island-widget",
+  "name": "My Widget",
+  "description": "Compact status item",
+  "category": "Tools",
+  "slot": "both"
+}
+```
+
+`slot` may be `"resting"`, `"expanded"`, or `"both"` (default). Widgets receive standard Omarchy `BarWidget` properties (`bar`, `moduleName`, `settings`, `fixedEdge`) plus an `island` context object (`color`, `textColor`, `mutedColor`, `fontFamily`, `iconFont`, `borderThickness`, `isHovered`, `frameConfig`, `run(cmd)`). Omarchy `bar-widget` plugins can declare the same `lumaniaIsland: { "slot": "...", "title": "..." }` metadata under `barWidget` in their `manifest.json`.
 
 ## Keyboard backlight sync
 

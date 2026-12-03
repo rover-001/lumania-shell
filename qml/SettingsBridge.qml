@@ -63,6 +63,12 @@ Item {
       if (d.islandBodyWidth !== undefined && d.islandBodyWidth >= 160) {
         root.frameConfig.islandBodyWidth = d.islandBodyWidth
       }
+      if (d.showNowPlaying !== undefined) {
+        root.frameConfig.showNowPlaying = Boolean(d.showNowPlaying)
+      }
+      if (Array.isArray(d.islandWidgets)) {
+        root.frameConfig.islandWidgets = d.islandWidgets
+      }
       if (d.wallpaperInstantSwitch !== undefined) {
         root.frameConfig.wallpaperInstantSwitch = Boolean(d.wallpaperInstantSwitch)
       }

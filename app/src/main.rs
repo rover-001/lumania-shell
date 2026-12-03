@@ -6,7 +6,7 @@ use gpui::{
     App, Application, Bounds, Context, Div, FontWeight, Window, WindowBounds,
     WindowOptions, div, prelude::*, px, rgb, rgba, size,
 };
-use settings::LumaniaSettings;
+use settings::{AvailableWidget, LumaniaSettings, discover_available_widgets};
 use theme::{AppTheme, hex_to_rgba};
 use update::{UpdateManager, UpdateStatus};
 
@@ -23,6 +23,7 @@ struct LumaniaAppView {
     update_mgr: UpdateManager,
     save_status: Option<String>,
     shell_enabled: bool,
+    available_widgets: Vec<AvailableWidget>,
 }
 
 fn is_lumania_shell_enabled() -> bool {
@@ -64,6 +65,7 @@ impl LumaniaAppView {
         .detach();
 
         let shell_enabled = is_lumania_shell_enabled();
+        let available_widgets = discover_available_widgets();
 
         Self {
             tab: ActiveTab::Settings,
@@ -72,6 +74,7 @@ impl LumaniaAppView {
             update_mgr,
             save_status: None,
             shell_enabled,
+            available_widgets,
         }
     }
 }
@@ -259,6 +262,7 @@ impl LumaniaAppView {
         let corner_style = self.settings.corner_style.clone();
         let corner_rad = self.settings.corner_radius;
         let island_w = self.settings.island_body_width;
+        let show_now_playing = self.settings.show_now_playing;
         let instant_wp = self.settings.wallpaper_instant_switch;
         let thumbs_cnt = self.settings.wallpaper_max_visible_thumbs;
         let shell_enabled = self.shell_enabled;
@@ -676,7 +680,7 @@ impl LumaniaAppView {
                                                     .text_color(text_sec)
                                                     .hover(|h| h.bg(rgba(0xffffff1a)))
                                             })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.settings.island_body_width = w;
                                                 let _ = this.settings.save();
                                                 cx.notify();
@@ -684,8 +688,60 @@ impl LumaniaAppView {
                                             .child(format!("{}px", w))
                                     })),
                             ),
+                    )
+                    // Now Playing Display toggle (Real-time auto save)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(text_sec)
+                                            .child("Now Playing Display"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(text_muted)
+                                            .child("Show album art & visualizer in the resting island"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("show-now-playing-toggle")
+                                    .w(px(52.))
+                                    .h(px(28.))
+                                    .rounded_full()
+                                    .p_1()
+                                    .cursor_pointer()
+                                    .when(show_now_playing, |s| s.bg(accent))
+                                    .when(!show_now_playing, |s| s.bg(rgba(0xffffff20)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings.show_now_playing =
+                                            !this.settings.show_now_playing;
+                                        let _ = this.settings.save();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .size(px(20.))
+                                            .rounded_full()
+                                            .bg(rgb(0xffffff))
+                                            .when(show_now_playing, |s| s.ml(px(24.)))
+                                            .when(!show_now_playing, |s| s.ml(px(0.))),
+                                    ),
+                            ),
                     ),
             )
+            // SECTION 2B: Dynamic Island Widgets
+            .child(self.render_island_widgets_card(cx))
             // SECTION 3: Wallpaper Filmstrip & Animation
             .child(
                 div()
@@ -863,6 +919,240 @@ impl LumaniaAppView {
                             .child(self.save_status.clone().unwrap_or_default()),
                     ),
             )
+    }
+
+    fn render_island_widgets_card(&self, cx: &mut Context<Self>) -> Div {
+        let accent = self.theme.accent;
+        let card_bg = self.theme.card_bg;
+        let card_border = self.theme.card_border;
+        let text_primary = self.theme.text_primary;
+        let text_sec = self.theme.text_secondary;
+        let text_muted = self.theme.text_muted;
+
+        // Build ordered display list: configured widgets first, then unconfigured available widgets
+        struct RowItem {
+            id: String,
+            title: String,
+            subtitle: String,
+            enabled: bool,
+            configured_idx: Option<usize>,
+        }
+
+        let mut rows: Vec<RowItem> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let total_configured = self.settings.island_widgets.len();
+
+        for (idx, cfg) in self.settings.island_widgets.iter().enumerate() {
+            seen.insert(cfg.id.clone());
+            let meta = self.available_widgets.iter().find(|w| w.id == cfg.id);
+            let title = meta
+                .map(|w| w.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| cfg.id.clone());
+            let subtitle = meta
+                .map(|w| {
+                    if w.category.is_empty() {
+                        cfg.id.clone()
+                    } else {
+                        format!("{} • {}", cfg.id, w.category)
+                    }
+                })
+                .unwrap_or_else(|| cfg.id.clone());
+            rows.push(RowItem {
+                id: cfg.id.clone(),
+                title,
+                subtitle,
+                enabled: cfg.enabled,
+                configured_idx: Some(idx),
+            });
+        }
+
+        for w in &self.available_widgets {
+            if seen.contains(&w.id) {
+                continue;
+            }
+            let subtitle = if w.category.is_empty() {
+                w.id.clone()
+            } else {
+                format!("{} • {}", w.id, w.category)
+            };
+            rows.push(RowItem {
+                id: w.id.clone(),
+                title: if w.title.is_empty() { w.id.clone() } else { w.title.clone() },
+                subtitle,
+                enabled: false,
+                configured_idx: None,
+            });
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_2xl()
+            .bg(card_bg)
+            .border_1()
+            .border_color(card_border)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Dynamic Island Widgets"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(text_muted)
+                                    .child("Choose and reorder Omarchy bar widgets or custom island widgets"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("refresh-island-widgets")
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgba(0xffffff0f))
+                            .hover(|h| h.bg(rgba(0xffffff1a)))
+                            .text_xs()
+                            .text_color(text_sec)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.available_widgets = discover_available_widgets();
+                                cx.notify();
+                            }))
+                            .child("Refresh"),
+                    ),
+            )
+            .when(rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(text_muted)
+                        .child("No Omarchy bar widgets found yet."),
+                )
+            })
+            .children(rows.into_iter().enumerate().map(|(row_idx, row)| {
+                let id_toggle = row.id.clone();
+                let id_up = row.id.clone();
+                let id_down = row.id.clone();
+                let can_up = row.configured_idx.is_some_and(|i| i > 0);
+                let can_down = row
+                    .configured_idx
+                    .is_some_and(|i| i + 1 < total_configured);
+                let enabled = row.enabled;
+
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(rgba(0x00000028))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if enabled { text_primary } else { text_sec })
+                                    .child(row.title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(text_muted)
+                                    .child(row.subtitle),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .when(can_up, |d| {
+                                d.child(
+                                    div()
+                                        .id(("iw-up", row_idx))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgba(0xffffff0f))
+                                        .hover(|h| h.bg(rgba(0xffffff1a)))
+                                        .text_xs()
+                                        .text_color(text_sec)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.settings.move_island_widget(&id_up, -1);
+                                            let _ = this.settings.save();
+                                            cx.notify();
+                                        }))
+                                        .child("↑"),
+                                )
+                            })
+                            .when(can_down, |d| {
+                                d.child(
+                                    div()
+                                        .id(("iw-down", row_idx))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgba(0xffffff0f))
+                                        .hover(|h| h.bg(rgba(0xffffff1a)))
+                                        .text_xs()
+                                        .text_color(text_sec)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.settings.move_island_widget(&id_down, 1);
+                                            let _ = this.settings.save();
+                                            cx.notify();
+                                        }))
+                                        .child("↓"),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(("iw-toggle", row_idx))
+                                    .w(px(44.))
+                                    .h(px(24.))
+                                    .rounded_full()
+                                    .p_1()
+                                    .cursor_pointer()
+                                    .when(enabled, |s| s.bg(accent))
+                                    .when(!enabled, |s| s.bg(rgba(0xffffff20)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.settings.toggle_island_widget(&id_toggle);
+                                        let _ = this.settings.save();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .size(px(16.))
+                                            .rounded_full()
+                                            .bg(rgb(0xffffff))
+                                            .when(enabled, |s| s.ml(px(20.)))
+                                            .when(!enabled, |s| s.ml(px(0.))),
+                                    ),
+                            ),
+                    )
+            }))
     }
 
     fn render_mode_pill(

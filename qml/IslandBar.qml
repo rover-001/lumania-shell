@@ -87,8 +87,78 @@ Item {
     if (!workspaceSyncThrottle.running) workspaceSyncThrottle.start()
   }
 
+  // Local island-native widgets (~/.config/omarchy/lumania-widgets/<id>/Widget.qml)
+  property var localIslandWidgets: ({})
+  readonly property string widgetCachePath: Quickshell.env("HOME") + "/.cache/lumania/available-widgets.json"
+
+  Process {
+    id: localWidgetScanProc
+    command: ["sh", "-c", "dir=\"$HOME/.config/omarchy/lumania-widgets\"; [ -d \"$dir\" ] || { echo '[]'; exit 0; }; python3 -c 'import os, json, sys\nbase = sys.argv[1]\nout = []\nfor name in sorted(os.listdir(base)):\n  sub = os.path.join(base, name)\n  qml = os.path.join(sub, \"Widget.qml\")\n  if not os.path.isfile(qml): continue\n  meta = {}\n  mf = os.path.join(sub, \"manifest.json\")\n  if os.path.isfile(mf):\n    try:\n      with open(mf) as f: meta = json.load(f)\n    except Exception: pass\n  out.append({\"id\": str(meta.get(\"id\") or name), \"title\": str(meta.get(\"name\") or meta.get(\"displayName\") or name), \"description\": str(meta.get(\"description\") or \"Custom Lumania island widget\"), \"category\": str(meta.get(\"category\") or \"Island\"), \"qmlUrl\": \"file://\" + os.path.abspath(qml), \"slot\": str(meta.get(\"slot\") or \"both\")})\nprint(json.dumps(out))' \"$dir\""]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var next = ({})
+        try {
+          var arr = JSON.parse(String(text || "[]"))
+          if (Array.isArray(arr)) {
+            for (var i = 0; i < arr.length; i++) {
+              var w = arr[i]
+              if (w && w.id) next[w.id] = w
+            }
+          }
+        } catch (e) {}
+        root.localIslandWidgets = next
+        root.writeAvailableWidgetsCache()
+      }
+    }
+  }
+
+  function writeAvailableWidgetsCache() {
+    var list = []
+    var seen = ({})
+    var reg = (root.barWidgetRegistry && root.barWidgetRegistry.widgets) ? root.barWidgetRegistry.widgets : ({})
+    var ids = Object.keys(reg).sort()
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i]
+      var entry = reg[id]
+      var meta = (entry && entry.metadata) ? entry.metadata : ({})
+      seen[id] = true
+      list.push({
+        id: id,
+        title: String(meta.displayName || meta.name || id),
+        description: String(meta.description || ""),
+        category: String(meta.category || "Bar Widget"),
+        source: "omarchy"
+      })
+    }
+    var localIds = Object.keys(root.localIslandWidgets).sort()
+    for (var j = 0; j < localIds.length; j++) {
+      var lid = localIds[j]
+      if (seen[lid]) continue
+      var lw = root.localIslandWidgets[lid]
+      list.push({
+        id: lid,
+        title: String(lw.title || lid),
+        description: String(lw.description || ""),
+        category: String(lw.category || "Island"),
+        source: "lumania-widget"
+      })
+    }
+    var payload = JSON.stringify(list, null, 2) + "\n"
+    Quickshell.execDetached(["sh", "-c", "mkdir -p \"$HOME/.cache/lumania\" && printf '%s' \"$1\" > \"$2\"", "sh", payload, root.widgetCachePath])
+  }
+
+  Connections {
+    target: root.barWidgetRegistry
+    function onRevisionChanged() {
+      root.writeAvailableWidgetsCache()
+    }
+  }
+
+  onBarWidgetRegistryChanged: root.writeAvailableWidgetsCache()
+
   Component.onCompleted: {
     root.syncWorkspaceState()
+    localWidgetScanProc.running = true
   }
 
   // Slow safety-net poll; Hyprland events drive the fast path.
@@ -196,6 +266,7 @@ Item {
     barWidgetRegistry: root.barWidgetRegistry
     pluginRegistry: root.pluginRegistry
     barConfig: root.barConfig
+    localIslandWidgets: root.localIslandWidgets
   }
 
   // 1b. Top-Right Tray and Omarchy Plugin Notch Window (Twin Dynamic Island)
@@ -213,6 +284,7 @@ Item {
     barWidgetRegistry: root.barWidgetRegistry
     pluginRegistry: root.pluginRegistry
     barConfig: root.barConfig
+    localIslandWidgets: root.localIslandWidgets
   }
 
   // 1c. Top-Left Power & Session Notch Window (Twin Dynamic Island on the left)

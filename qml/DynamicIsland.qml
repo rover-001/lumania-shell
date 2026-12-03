@@ -22,6 +22,48 @@ Item {
   property bool hasOpenApps: false
   property var notificationManager: null
   property var timerManager: null
+  property var shell: null
+  property var barWidgetRegistry: null
+  property var pluginRegistry: null
+  property var barConfig: ({})
+  property var localIslandWidgets: ({})
+
+  // Resolve configured island widgets from Omarchy's barWidgetRegistry or local lumania-widgets
+  readonly property var resolvedIslandWidgets: {
+    var list = []
+    var configured = (root.frameConfig && Array.isArray(root.frameConfig.islandWidgets)) ? root.frameConfig.islandWidgets : []
+    var reg = (root.barWidgetRegistry && root.barWidgetRegistry.widgets) ? root.barWidgetRegistry.widgets : ({})
+    var regRev = root.barWidgetRegistry ? root.barWidgetRegistry.revision : 0
+    var local = root.localIslandWidgets || ({})
+    void(regRev)
+    for (var i = 0; i < configured.length; i++) {
+      var entry = configured[i]
+      if (!entry || !entry.id || entry.enabled === false) continue
+      var id = String(entry.id)
+      if (reg[id] && reg[id].component) {
+        var meta = reg[id].metadata || ({})
+        var islandMeta = meta.lumaniaIsland || ({})
+        list.push({
+          id: id,
+          title: String(islandMeta.title || meta.displayName || meta.name || id),
+          component: reg[id].component,
+          qmlUrl: "",
+          slot: String(islandMeta.slot || "both"),
+          source: "omarchy"
+        })
+      } else if (local[id] && local[id].qmlUrl) {
+        list.push({
+          id: id,
+          title: String(local[id].title || id),
+          component: null,
+          qmlUrl: String(local[id].qmlUrl),
+          slot: String(local[id].slot || "both"),
+          source: "lumania-widget"
+        })
+      }
+    }
+    return list
+  }
 
   readonly property bool isTimerRunning: Boolean(timerManager && timerManager.active)
   readonly property bool hasBothMediaAndTimer: Boolean(root.hasActualMedia && root.isTimerRunning)
@@ -31,6 +73,7 @@ Item {
     if (root.inCall) pages.push("call")
     if (root.hasActualMedia) pages.push("media")
     pages.push("timer")
+    if (root.resolvedIslandWidgets.length > 0) pages.push("widgets")
     return pages
   }
   property int activePageIndex: 0
@@ -140,8 +183,96 @@ Item {
   readonly property int bodyWidth: frameConfig.islandBodyWidth
   readonly property int topCurveRadius: frameConfig.islandTopCurveRadius
   readonly property int islandWidth: bodyWidth + (topCurveRadius * 2)
+  readonly property int restingWidgetsExtraWidth: (restingWidgetsRow.visible && restingWidgetsRow.width > 0) ? (Math.ceil(restingWidgetsRow.width) + 10) : 0
+  readonly property int effectiveIslandWidth: Math.max(islandWidth, Math.ceil(clockContentRow.implicitWidth) + restingWidgetsExtraWidth + (topCurveRadius * 2) + 28)
   readonly property int islandHeight: borderThickness + 32
   readonly property int bottomCornerRadius: frameConfig.islandBottomCornerRadius
+
+  // Bar facade for Omarchy BarWidget plugins embedded inside the Dynamic Island
+  QtObject {
+    id: pluginBarFacade
+    property color foreground: root.islandTextColor
+    property color barForeground: root.islandTextColor
+    property color background: root.islandColor
+    property color urgent: Commons.Color ? Commons.Color.urgent : "#ff5555"
+    property string fontFamily: root.fontFamily
+    property string position: "top"
+    property bool vertical: false
+    property int barSize: 28
+    property bool transparent: false
+    property var shell: root.shell
+    property bool foregroundAnimationEnabled: true
+    property var activePopout: null
+    property var clickTargets: []
+    property var layoutConfig: (root.barConfig && root.barConfig.layout) ? root.barConfig.layout : ({})
+
+    function registerClickTarget(target) {
+      if (!target) return
+      if (clickTargets.indexOf(target) === -1) {
+        var copy = clickTargets.slice()
+        copy.push(target)
+        clickTargets = copy
+      }
+    }
+
+    function unregisterClickTarget(target) {
+      if (!target) return
+      var idx = clickTargets.indexOf(target)
+      if (idx !== -1) {
+        var copy = clickTargets.slice()
+        copy.splice(idx, 1)
+        clickTargets = copy
+      }
+    }
+
+    function targetBelongsToWindow(target, window) {
+      if (!target || !window) return false
+      return target.QsWindow && target.QsWindow.window === window
+    }
+
+    function switchPanelFrom(owner, direction) {
+      return false
+    }
+
+    function requestPopout(owner) {
+      if (activePopout === owner) return
+      if (activePopout) {
+        if ("closeForPopoutSwitch" in activePopout) activePopout.closeForPopoutSwitch()
+        else if ("close" in activePopout) activePopout.close()
+      }
+      activePopout = owner
+    }
+
+    function releasePopout(owner) {
+      if (activePopout === owner) activePopout = null
+    }
+
+    function run(cmd) {
+      if (!cmd) return
+      Commons.Util.execDetached(cmd)
+    }
+
+    function showTooltip(tgt, txt) {}
+    function hideTooltip(tgt) {}
+  }
+
+  // Lumania Island Extension API context passed to island-native widgets (`property var island`)
+  QtObject {
+    id: islandContext
+    readonly property color color: root.islandColor
+    readonly property color textColor: root.islandTextColor
+    readonly property color mutedColor: root.islandMutedColor
+    readonly property string fontFamily: root.fontFamily
+    readonly property string iconFont: root.iconFont
+    readonly property int borderThickness: root.borderThickness
+    readonly property bool isHovered: islandContainer.isHovered
+    readonly property var frameConfig: root.frameConfig
+
+    function run(cmd) {
+      if (!cmd) return
+      Commons.Util.execDetached(cmd)
+    }
+  }
 
   // Mask item exposed to PanelWindow
   readonly property Item islandMaskItem: islandContainer
@@ -344,7 +475,7 @@ Item {
     id: edgeTriggerItem
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
-    width: root.islandWidth
+    width: root.effectiveIslandWidth
     height: root.borderThickness
 
     HoverHandler {
@@ -381,7 +512,7 @@ Item {
       && !isPointerOver
       && !root.hasNotification
       && !root.inCall
-      && !dynamicView.mprisPlaying
+      && !(root.frameConfig.showNowPlaying && dynamicView.mprisPlaying)
       && !root.isTimerRunning
       && root.notificationProgress < 0.01
       && islandContainer.hoverProgress < 0.05
@@ -416,7 +547,7 @@ Item {
     }
 
     // iOS Fluid Motion driver value: 0.0 (Clock View) -> 1.0 (Audio Waveform / cover art)
-    readonly property bool isMediaActive: Boolean(root.hasActualMedia && dynamicView.showVisualizer)
+    readonly property bool isMediaActive: Boolean(root.frameConfig.showNowPlaying && root.hasActualMedia && dynamicView.showVisualizer)
     readonly property real targetProgress: isMediaActive ? 1.0 : 0.0
     property real transitionProgress: targetProgress
 
@@ -462,9 +593,12 @@ Item {
     readonly property real notifHeightDelta: 18
 
     // Authentic iOS liquid stretch: pure continuous spring function (zero discontinuous steps)
-    readonly property real baseWidth: root.callShowing ? 206 : root.islandWidth
+    readonly property real baseWidth: root.callShowing ? 206 : root.effectiveIslandWidth
+    readonly property real widgetsExpandedWidthNeed: (root.currentPageType === "widgets" && typeof widgetsExpandedRow !== "undefined" && widgetsExpandedRow)
+      ? Math.max(0, Math.ceil(widgetsExpandedRow.implicitWidth) + 56 - (baseWidth + root.frameConfig.islandHoverWidthDelta))
+      : 0
     readonly property real normalWidth: baseWidth
-      + (hoverProgress * root.frameConfig.islandHoverWidthDelta)
+      + (hoverProgress * (root.frameConfig.islandHoverWidthDelta + widgetsExpandedWidthNeed))
       + (root.notificationProgress * animatedNotifWidthDelta)
       + (Math.sin(Math.min(1.0, Math.max(0.0, transitionProgress)) * Math.PI) * 8.0)
       + (Math.sin(Math.min(1.0, Math.max(0.0, hoverProgress)) * Math.PI) * 6.0)
@@ -624,6 +758,7 @@ Item {
     Row {
       id: clockContentRow
       anchors.horizontalCenter: parent.horizontalCenter
+      anchors.horizontalCenterOffset: (restingWidgetsRow.visible && restingWidgetsRow.width > 0) ? -((restingWidgetsRow.width + 10) * 0.5) : 0
       anchors.verticalCenter: parent.verticalCenter
       anchors.verticalCenterOffset: -5.0 * islandContainer.transitionProgress
       spacing: 8
@@ -633,7 +768,7 @@ Item {
         ? Math.max(0.0, 1.0 - islandContainer.transitionProgress * 2.2)
         : 0.0
       scale: Math.max(0.82, 1.0 - islandContainer.transitionProgress * 0.16)
-      visible: opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01 && !root.isTimerRunning
+      visible: root.frameConfig.showNowPlaying && opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01 && !root.isTimerRunning
       transformOrigin: Item.Center
 
       Behavior on opacity {
@@ -674,6 +809,50 @@ Item {
     }
 
     // =========================================================================
+    // Content Layer 1A-Widgets: Configured Island Widgets (Resting Slot)
+    // Shown beside the clock when enabled in Lumania settings.
+    // =========================================================================
+    Row {
+      id: restingWidgetsRow
+      anchors.left: clockContentRow.right
+      anchors.leftMargin: 10
+      anchors.verticalCenter: clockContentRow.verticalCenter
+      spacing: 6
+      visible: clockContentRow.visible && root.resolvedIslandWidgets.length > 0 && width > 0
+      opacity: clockContentRow.opacity
+
+      Repeater {
+        model: root.resolvedIslandWidgets
+        delegate: Item {
+          id: restingWidgetSlot
+          required property var modelData
+          readonly property bool slotAllowed: modelData.slot !== "expanded"
+          readonly property real itemW: (restingWidgetLoader.item && restingWidgetLoader.item.visible) ? Math.max(0, restingWidgetLoader.item.implicitWidth) : 0
+          visible: slotAllowed && itemW > 0
+          width: visible ? itemW : 0
+          height: 24
+          anchors.verticalCenter: parent.verticalCenter
+
+          Loader {
+            id: restingWidgetLoader
+            anchors.centerIn: parent
+            height: 24
+            sourceComponent: restingWidgetSlot.modelData.component ? restingWidgetSlot.modelData.component : null
+            source: (!restingWidgetSlot.modelData.component && restingWidgetSlot.modelData.qmlUrl) ? restingWidgetSlot.modelData.qmlUrl : ""
+            onLoaded: {
+              if (!item) return
+              if ("bar" in item) item.bar = pluginBarFacade
+              if ("moduleName" in item) item.moduleName = restingWidgetSlot.modelData.id
+              if ("settings" in item) item.settings = ({})
+              if ("fixedEdge" in item) item.fixedEdge = "center"
+              if ("island" in item) item.island = islandContext
+            }
+          }
+        }
+      }
+    }
+
+    // =========================================================================
     // Content Layer 1B: Collapsed Timer View (Icon, Countdown, Optional Label)
     // Shown when timer is running and no audio/media is active.
     // =========================================================================
@@ -688,7 +867,7 @@ Item {
         ? 1.0
         : 0.0
       scale: opacity > 0.01 ? 1.0 : 0.85
-      visible: opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01 && !dynamicView.showVisualizer && root.isTimerRunning
+      visible: root.frameConfig.showNowPlaying && opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01 && !dynamicView.showVisualizer && root.isTimerRunning
       transformOrigin: Item.Center
 
       Behavior on opacity {
@@ -753,7 +932,7 @@ Item {
         : 0.0
       scale: 0.82 + (0.18 * islandContainer.transitionProgress)
       y: 4.0 * (1.0 - islandContainer.transitionProgress)
-      visible: opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01
+      visible: root.frameConfig.showNowPlaying && opacity > 0.01 && !root.inCall && !islandContainer.isHovered && islandContainer.hoverProgress < 0.02 && root.notificationProgress < 0.01
       transformOrigin: Item.Center
 
       Behavior on opacity {
@@ -1183,6 +1362,54 @@ Item {
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: if (root.timerManager) root.timerManager.start(45 * 60, "Focus")
+        }
+      }
+    }
+
+    // =========================================================================
+    // Content Layer 3D: Configured Island Widgets (Expanded / Hover Page)
+    // =========================================================================
+    Row {
+      id: widgetsExpandedRow
+      anchors.centerIn: parent
+      anchors.verticalCenterOffset: root.availablePages.length > 1 ? (root.borderThickness * 0.5 - 3) : (root.borderThickness * 0.5)
+      spacing: 10
+
+      readonly property bool widgetsPageActive: root.currentPageType === "widgets"
+      opacity: (islandContainer.hoverProgress > 0.15 && root.resolvedIslandWidgets.length > 0 && root.notificationProgress < 0.01 && widgetsPageActive)
+        ? Math.min(1.0, (islandContainer.hoverProgress - 0.15) * 1.35)
+        : 0.0
+      scale: 0.88 + (0.12 * islandContainer.hoverProgress)
+      visible: opacity > 0.01 && root.resolvedIslandWidgets.length > 0 && root.notificationProgress < 0.01
+      transformOrigin: Item.Center
+
+      Repeater {
+        model: root.resolvedIslandWidgets
+        delegate: Item {
+          id: expandedWidgetSlot
+          required property var modelData
+          readonly property bool slotAllowed: modelData.slot !== "resting"
+          readonly property real itemW: (expandedWidgetLoader.item && expandedWidgetLoader.item.visible) ? Math.max(28, expandedWidgetLoader.item.implicitWidth) : 0
+          visible: slotAllowed && itemW > 0
+          width: visible ? itemW : 0
+          height: 32
+          anchors.verticalCenter: parent.verticalCenter
+
+          Loader {
+            id: expandedWidgetLoader
+            anchors.centerIn: parent
+            height: 32
+            sourceComponent: expandedWidgetSlot.modelData.component ? expandedWidgetSlot.modelData.component : null
+            source: (!expandedWidgetSlot.modelData.component && expandedWidgetSlot.modelData.qmlUrl) ? expandedWidgetSlot.modelData.qmlUrl : ""
+            onLoaded: {
+              if (!item) return
+              if ("bar" in item) item.bar = pluginBarFacade
+              if ("moduleName" in item) item.moduleName = expandedWidgetSlot.modelData.id
+              if ("settings" in item) item.settings = ({})
+              if ("fixedEdge" in item) item.fixedEdge = "center"
+              if ("island" in item) item.island = islandContext
+            }
+          }
         }
       }
     }

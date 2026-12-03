@@ -81,6 +81,8 @@ QtObject {
   // DYNAMIC ISLAND CONSTANTS (TOP NOTCH)
   // =========================================================================
   property int islandBodyWidth: 206
+  property bool showNowPlaying: true                // Show now-playing album art & visualizer in resting island
+  property var islandWidgets: []                    // Ordered list of { id: string, enabled: bool } for island widget slots
   property int islandTopCurveRadius: 10             // Top fillet radius when closed
   property int islandExpandedTopCurveRadius: 14     // Top fillet radius when opened
   property int islandBottomCornerRadius: 20         // Bottom corner radius when closed

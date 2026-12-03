@@ -25,6 +25,7 @@ Item {
   property var barWidgetRegistry: null
   property var pluginRegistry: null
   property var barConfig: ({})
+  property var localIslandWidgets: ({})
 
   Variants {
     model: Quickshell.screens
@@ -141,6 +142,11 @@ Item {
           hasOpenApps: root.hasOpenApps
           notificationManager: root.notificationManager
           timerManager: root.timerManager
+          shell: root.shell
+          barWidgetRegistry: root.barWidgetRegistry
+          pluginRegistry: root.pluginRegistry
+          barConfig: root.barConfig
+          localIslandWidgets: root.localIslandWidgets
         }
       }
     }
