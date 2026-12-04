@@ -284,7 +284,6 @@ Item {
     barWidgetRegistry: root.barWidgetRegistry
     pluginRegistry: root.pluginRegistry
     barConfig: root.barConfig
-    localIslandWidgets: root.localIslandWidgets
   }
 
   // 1c. Top-Left Power & Session Notch Window (Twin Dynamic Island on the left)
