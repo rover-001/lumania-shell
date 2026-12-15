@@ -45,19 +45,16 @@ jobs:
         run: |
           for f in lumania-vis lumania-colors lumania-status; do
             target="bin/${{ matrix.arch }}/$f"
-            if [ "${{ matrix.arch }}" = "x86_64" ] && [ ! -f "$target" ]; then
-              target="bin/$f"
+            if [ ! -f "$target" ]; then
+              echo "ERROR: Missing committed helper $target"
+              exit 1
             fi
-            if [ -f "$target" ]; then
-              if ! cmp -s "dist/${{ matrix.arch }}/$f" "$target"; then
-                echo "ERROR: Built $f (${{ matrix.arch }}) does not match committed $target"
-                sha256sum "dist/${{ matrix.arch }}/$f" "$target"
-                exit 1
-              fi
-              echo "VERIFIED byte-for-byte match: $target"
-            else
-              echo "Bootstrap build: $target not committed yet"
+            if ! cmp -s "dist/${{ matrix.arch }}/$f" "$target"; then
+              echo "ERROR: Built $f (${{ matrix.arch }}) does not match committed $target"
+              sha256sum "dist/${{ matrix.arch }}/$f" "$target"
+              exit 1
             fi
+            echo "VERIFIED byte-for-byte match: $target"
           done
 
       - name: Upload built helpers and checksums

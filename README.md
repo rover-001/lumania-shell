@@ -70,14 +70,14 @@ omarchy plugin add https://github.com/rover-001/lumania-shell.git --enable
 
 This clones the plugin into `~/.config/omarchy/plugins/lumania.island` and makes it the active bar. Plugins land disabled until you enable them, so you can drop `--enable` and read the code first, then run `omarchy plugin enable lumania.island`.
 
-**2. Helpers.** Prebuilt x86_64 binaries ship in `bin/`:
+**2. Helpers.** Prebuilt binaries ship for both `x86_64` and `aarch64` under `bin/<arch>/` (with automatic `uname -m` dispatchers at `bin/lumania-*`):
 - `bin/lumania-vis` reads audio from PipeWire and drives the visualizer
 - `bin/lumania-colors` picks accent colors from the current wallpaper
 - `bin/lumania-status` reports Wi-Fi, Bluetooth and battery state to the control center
 
 `bin/lumania-keyboard` is a plain bash helper (no build step) that pushes the wallpaper tone onto the keyboard backlight.
 
-The plugin calls them from its own folder, wherever it is installed. To rebuild them from source (another architecture, or after editing a `.rs` file):
+The plugin calls them from its own folder, wherever it is installed. To rebuild them from source (after editing a `.rs` file):
 
 ```bash
 cd ~/.config/omarchy/plugins/lumania.island && ./build.sh
