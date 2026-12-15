@@ -12,7 +12,15 @@ permissions:
 
 jobs:
   build-and-verify:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout exact commit
@@ -23,37 +31,45 @@ jobs:
         with:
           toolchain: "1.98.1"
 
-      - name: Build native ELF helpers
+      - name: Build native ELF helpers (${{ matrix.arch }})
         run: |
-          mkdir -p dist
-          rustc -O src/visualizer.rs -o dist/lumania-vis
-          rustc -O src/wallpaper_colors.rs -o dist/lumania-colors
-          rustc -O src/status_backend.rs -o dist/lumania-status
-          chmod +x dist/lumania-vis dist/lumania-colors dist/lumania-status
-          (cd dist && sha256sum lumania-vis lumania-colors lumania-status > SHA256SUMS)
-          cat dist/SHA256SUMS
+          mkdir -p "dist/${{ matrix.arch }}"
+          rustc -O src/visualizer.rs -o "dist/${{ matrix.arch }}/lumania-vis"
+          rustc -O src/wallpaper_colors.rs -o "dist/${{ matrix.arch }}/lumania-colors"
+          rustc -O src/status_backend.rs -o "dist/${{ matrix.arch }}/lumania-status"
+          chmod +x "dist/${{ matrix.arch }}/lumania-vis" "dist/${{ matrix.arch }}/lumania-colors" "dist/${{ matrix.arch }}/lumania-status"
+          (cd "dist/${{ matrix.arch }}" && sha256sum lumania-vis lumania-colors lumania-status > SHA256SUMS)
+          cat "dist/${{ matrix.arch }}/SHA256SUMS"
 
       - name: Verify byte-for-byte match against committed bin/ helpers
         run: |
           for f in lumania-vis lumania-colors lumania-status; do
-            if ! cmp -s "dist/$f" "bin/$f"; then
-              echo "ERROR: Built $f does not match committed bin/$f"
-              sha256sum "dist/$f" "bin/$f"
-              exit 1
+            target="bin/${{ matrix.arch }}/$f"
+            if [ "${{ matrix.arch }}" = "x86_64" ] && [ ! -f "$target" ]; then
+              target="bin/$f"
             fi
-            echo "VERIFIED byte-for-byte match: bin/$f"
+            if [ -f "$target" ]; then
+              if ! cmp -s "dist/${{ matrix.arch }}/$f" "$target"; then
+                echo "ERROR: Built $f (${{ matrix.arch }}) does not match committed $target"
+                sha256sum "dist/${{ matrix.arch }}/$f" "$target"
+                exit 1
+              fi
+              echo "VERIFIED byte-for-byte match: $target"
+            else
+              echo "Bootstrap build: $target not committed yet"
+            fi
           done
 
       - name: Upload built helpers and checksums
         uses: actions/upload-artifact@v4
         with:
-          name: lumania-helpers
-          path: dist/
+          name: lumania-helpers-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}/
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/lumania-vis
-            dist/lumania-colors
-            dist/lumania-status
+            dist/${{ matrix.arch }}/lumania-vis
+            dist/${{ matrix.arch }}/lumania-colors
+            dist/${{ matrix.arch }}/lumania-status
