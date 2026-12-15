@@ -25,9 +25,37 @@ Item {
   property string commit: "unknown"
   property string commitMessage: "Lumania Shell release"
   property string processOutput: ""
+  property string targetCommit: ""
+  property bool worktreeDirty: false
   property int behindCount: 0
   property bool shellEnabled: true
   property var settings: defaultSettings()
+
+  readonly property string expectedRepoUrl: "https://github.com/rover-001/lumania-shell.git"
+  readonly property string expectedPluginId: "lumania.island"
+  readonly property string verifyDirScript:
+    "is_allowed_url() { u=\"${1%/}\"; case \"$u\" in " +
+    "\"https://github.com/rover-001/lumania-shell.git\"|" +
+    "\"https://github.com/rover-001/lumania-shell\"|" +
+    "\"git@github.com:rover-001/lumania-shell.git\"|" +
+    "\"git@github.com:rover-001/lumania-shell\"|" +
+    "\"ssh://git@github.com/rover-001/lumania-shell.git\") return 0 ;; *) return 1 ;; esac; }; " +
+    "verify_dir() { d=\"$1\"; " +
+    "[ -f \"$d/manifest.json\" ] || return 1; " +
+    "[ -f \"$d/qml/DynamicIsland.qml\" ] || [ -f \"$d/DynamicIsland.qml\" ] || return 1; " +
+    "canon=$(realpath \"$d\" 2>/dev/null) || return 1; " +
+    "top=$(git -c core.hooksPath=/dev/null -C \"$canon\" rev-parse --show-toplevel 2>/dev/null) || return 1; " +
+    "top_canon=$(realpath \"$top\" 2>/dev/null) || return 1; " +
+    "[ \"$top_canon\" = \"$canon\" ] || return 1; " +
+    "url=$(git -c core.hooksPath=/dev/null -C \"$canon\" remote get-url origin 2>/dev/null) || return 1; " +
+    "is_allowed_url \"$url\" || return 1; " +
+    "if command -v jq >/dev/null 2>&1; then " +
+    "mid=$(jq -r '.id // empty' \"$canon/manifest.json\" 2>/dev/null) || return 1; " +
+    "[ \"$mid\" = \"lumania.island\" ] || return 1; " +
+    "else " +
+    "grep -Eq '\"id\"[[:space:]]*:[[:space:]]*\"lumania\\.island\"' \"$canon/manifest.json\" || return 1; " +
+    "fi; " +
+    "printf '%s' \"$canon\"; return 0; }; "
 
   readonly property color accent: frameConfig.activeBorderColor
   readonly property color foreground: frameConfig.activeTextColor
@@ -158,23 +186,44 @@ Item {
     if (clean.length > 0) root.updateLogs = (root.updateLogs + clean + "\n").slice(-6000)
   }
 
+  function isValidCommitSha(sha) {
+    return /^[0-9a-f]{40}$/.test(String(sha || "").trim())
+  }
+
   function checkForUpdates() {
     if (!root.projectDir || updateProc.running || root.updateStatus === "updating") return
+    root.targetCommit = ""
+    root.worktreeDirty = false
+    root.behindCount = 0
     root.updateStatus = "checking"
-    root.updateMessage = "Checking…"
-    root.updateLogs = "Fetching latest updates from remote…\n"
-    updatePhase = "fetch"
-    updateProc.command = ["git", "-C", root.projectDir, "fetch", "--quiet", "origin"]
+    root.updateMessage = "Verifying checkout…"
+    root.updateLogs = "Verifying checkout authenticity…\n"
+    updatePhase = "check_verify"
+    updateProc.workingDirectory = root.projectDir
+    updateProc.command = ["sh", "-c", root.verifyDirScript + "verify_dir \"$1\"", "--", root.projectDir]
     updateProc.running = true
   }
 
   function installUpdate() {
     if (root.updateStatus !== "available" || updateProc.running) return
+    if (!root.isValidCommitSha(root.targetCommit)) {
+      root.updateStatus = "failed"
+      root.updateMessage = "No verified target commit pinned. Check for updates first."
+      root.appendLog("Refusing update without a valid 40-character commit SHA.")
+      return
+    }
+    if (root.worktreeDirty) {
+      root.updateStatus = "failed"
+      root.updateMessage = "Local changes detected. Commit or stash before updating."
+      root.appendLog("Refusing update on dirty worktree; keeping current shell running.")
+      return
+    }
     root.updateStatus = "updating"
-    root.updateMessage = "Updating…"
-    root.updateLogs = "Pulling latest commits from origin/main…\n"
-    updatePhase = "pull"
-    updateProc.command = ["git", "-C", root.projectDir, "pull", "--ff-only", "origin", "main"]
+    root.updateMessage = "Verifying update…"
+    root.updateLogs = "Re-verifying checkout before updating to " + root.targetCommit.slice(0, 12) + "…\n"
+    updatePhase = "install_verify"
+    updateProc.workingDirectory = root.projectDir
+    updateProc.command = ["sh", "-c", root.verifyDirScript + "verify_dir \"$1\"", "--", root.projectDir]
     updateProc.running = true
   }
 
@@ -247,7 +296,7 @@ Item {
 
   Process {
     id: projectLookupProc
-    command: ["sh", "-c", "for d in \"$PWD\" \"$PWD/..\" \"$HOME/Projects/lumania shell\" \"$HOME/.config/omarchy/plugins/lumania.island\"; do if [ -f \"$d/manifest.json\" ] && git -C \"$d\" rev-parse --git-dir >/dev/null 2>&1; then printf '%s' \"$d\"; exit 0; fi; done; exit 1"]
+    command: ["sh", "-c", root.verifyDirScript + "for d in \"$HOME/.config/omarchy/plugins/lumania.island\" \"$HOME/Projects/lumania shell\"; do if verify_dir \"$d\"; then exit 0; fi; done; exit 1"]
     stdout: StdioCollector {
       onStreamFinished: {
         root.projectDir = String(text || "").trim()
@@ -278,12 +327,26 @@ Item {
           var count = parseInt(root.processOutput, 10)
           if (!isNaN(count)) {
             root.behindCount = count
-            root.updateStatus = count > 0 ? "available" : "current"
-            root.updateMessage = count > 0 ? count + " updates available." : "Up to date."
-            root.appendLog(count > 0 ? count + " updates available." : "Up to date.")
+            if (count > 0 && root.isValidCommitSha(root.targetCommit)) {
+              root.updateStatus = "available"
+              root.updateMessage = count + " updates available (" + root.targetCommit.slice(0, 12) + ")."
+              root.appendLog(count + " updates available; pinned target " + root.targetCommit.slice(0, 12) + ".")
+            } else {
+              root.targetCommit = ""
+              root.updateStatus = "current"
+              root.updateMessage = "Up to date."
+              root.appendLog("Up to date.")
+            }
           }
-        } else if (root.updatePhase === "dirty") {
-          if (root.processOutput.length > 0) root.appendLog("Local changes found.")
+        } else if (root.updatePhase === "dirty" || root.updatePhase === "install_dirty") {
+          if (root.processOutput.length > 0) {
+            root.worktreeDirty = true
+            root.appendLog("Local changes found.")
+          } else {
+            root.worktreeDirty = false
+          }
+        } else if (root.updatePhase === "resolve" || root.updatePhase === "verify_head" || root.updatePhase === "check_verify" || root.updatePhase === "install_verify") {
+          // Handled in onExited
         } else {
           root.appendLog(text)
         }
@@ -294,40 +357,129 @@ Item {
     }
     onExited: function(exitCode) {
       var phase = root.updatePhase
-      if (phase === "fetch") {
+      if (phase === "check_verify") {
+        if (exitCode !== 0) {
+          root.updateStatus = "failed"
+          root.updateMessage = "Unverified checkout."
+          root.appendLog("Checkout failed authenticity verification.")
+          return
+        }
+        root.appendLog("Fetching refs/heads/main from " + root.expectedRepoUrl + "…")
+        updatePhase = "fetch"
+        updateProc.command = [
+          "git",
+          "-c", "protocol.allow=never",
+          "-c", "protocol.https.allow=always",
+          "-c", "core.hooksPath=/dev/null",
+          "-C", root.projectDir,
+          "fetch", "--quiet", "--no-tags", "--",
+          root.expectedRepoUrl, "refs/heads/main"
+        ]
+        updateProc.running = true
+      } else if (phase === "fetch") {
         if (exitCode !== 0) {
           root.updateStatus = "failed"
           root.updateMessage = "Check failed."
           return
         }
-        root.appendLog("Checking commits on origin/main…")
+        root.processOutput = ""
+        updatePhase = "resolve"
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "rev-parse", "--verify", "FETCH_HEAD^{commit}"]
+        updateProc.running = true
+      } else if (phase === "resolve") {
+        var sha = String(root.processOutput || "").trim()
+        if (exitCode !== 0 || !root.isValidCommitSha(sha)) {
+          root.targetCommit = ""
+          root.updateStatus = "failed"
+          root.updateMessage = "Could not verify fetched commit."
+          return
+        }
+        root.targetCommit = sha
+        root.processOutput = ""
         updatePhase = "dirty"
-        updateProc.command = ["git", "-C", root.projectDir, "status", "--porcelain"]
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "status", "--porcelain"]
         updateProc.running = true
       } else if (phase === "dirty") {
+        updatePhase = "ancestor"
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "merge-base", "--is-ancestor", "HEAD", root.targetCommit]
+        updateProc.running = true
+      } else if (phase === "ancestor") {
+        if (exitCode !== 0) {
+          root.targetCommit = ""
+          root.updateStatus = "failed"
+          root.updateMessage = "Remote history diverged; refusing non-fast-forward update."
+          return
+        }
         root.processOutput = ""
         updatePhase = "count"
-        updateProc.command = ["git", "-C", root.projectDir, "rev-list", "--count", "HEAD..origin/main"]
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "rev-list", "--count", "HEAD.." + root.targetCommit]
         updateProc.running = true
       } else if (phase === "count") {
         if (exitCode !== 0) {
+          root.targetCommit = ""
           root.updateStatus = "failed"
           root.updateMessage = "Could not compare versions."
         }
-      } else if (phase === "pull") {
+      } else if (phase === "install_verify") {
         if (exitCode !== 0) {
+          root.targetCommit = ""
           root.updateStatus = "failed"
-          root.updateMessage = "Update failed."
+          root.updateMessage = "Unverified checkout; keeping current shell running."
           return
         }
+        root.processOutput = ""
+        updatePhase = "install_dirty"
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "status", "--porcelain"]
+        updateProc.running = true
+      } else if (phase === "install_dirty") {
+        if (exitCode !== 0 || root.worktreeDirty) {
+          root.updateStatus = "failed"
+          root.updateMessage = "Local changes detected; keeping current shell running."
+          return
+        }
+        root.appendLog("Fast-forwarding to pinned commit " + root.targetCommit.slice(0, 12) + "…")
+        updatePhase = "merge"
+        updateProc.command = [
+          "git",
+          "-c", "protocol.allow=never",
+          "-c", "protocol.https.allow=always",
+          "-c", "core.hooksPath=/dev/null",
+          "-C", root.projectDir,
+          "merge", "--ff-only", root.targetCommit
+        ]
+        updateProc.running = true
+      } else if (phase === "merge") {
+        if (exitCode !== 0) {
+          root.updateStatus = "failed"
+          root.updateMessage = "Update failed; keeping current shell running."
+          return
+        }
+        root.processOutput = ""
+        updatePhase = "verify_head"
+        updateProc.command = ["git", "-c", "core.hooksPath=/dev/null", "-C", root.projectDir, "rev-parse", "--verify", "HEAD^{commit}"]
+        updateProc.running = true
+      } else if (phase === "verify_head") {
+        var headSha = String(root.processOutput || "").trim()
+        if (exitCode !== 0 || headSha !== root.targetCommit) {
+          root.targetCommit = ""
+          root.updateStatus = "failed"
+          root.updateMessage = "HEAD commit mismatch; aborting build and keeping current shell running."
+          return
+        }
+        root.targetCommit = ""
         root.appendLog("Building helpers…")
         updatePhase = "build"
         updateProc.command = ["bash", root.projectDir + "/build.sh"]
         updateProc.workingDirectory = root.projectDir
         updateProc.running = true
       } else if (phase === "build") {
-        if (exitCode !== 0) root.appendLog("Build failed; restarting shell.")
-        else root.appendLog("Build complete.")
+        if (exitCode !== 0) {
+          root.updateStatus = "failed"
+          root.updateMessage = "Build failed; keeping current shell running."
+          root.appendLog("Build failed (exit " + exitCode + "); keeping running shell.")
+          return
+        }
+        root.appendLog("Build complete.")
         root.updatePhase = "restart"
         root.updateFinished()
       }
