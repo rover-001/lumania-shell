@@ -280,7 +280,39 @@ impl UpdateManager {
             return;
         }
 
-        // Step 1: Fast-forward strictly to the verified immutable commit SHA
+        // Step 1: Verify the target commit ships helpers for this architecture BEFORE advancing HEAD
+        let host_arch = Self::host_arch();
+        let arch = match host_arch {
+            Ok(a) => a,
+            Err(e) => {
+                self.pending_commit = None;
+                self.status = UpdateStatus::Failed(format!("{} Keeping current shell running.", e));
+                return;
+            }
+        };
+        let required_helpers = [
+            "bin/lumania-vis".to_string(),
+            "bin/lumania-colors".to_string(),
+            "bin/lumania-status".to_string(),
+            format!("bin/{}/lumania-vis", arch),
+            format!("bin/{}/lumania-colors", arch),
+            format!("bin/{}/lumania-status", arch),
+        ];
+        for rel in &required_helpers {
+            let spec = format!("{}:{}", target_sha, rel);
+            if Self::run_git(&self.project_dir, &["cat-file", "-e", &spec]).is_err() {
+                self.pending_commit = None;
+                let msg = format!(
+                    "Target commit is missing shipped helper '{}'; keeping current shell running.",
+                    rel
+                );
+                self.logs.push(msg.clone());
+                self.status = UpdateStatus::Failed(msg);
+                return;
+            }
+        }
+
+        // Step 2: Fast-forward strictly to the verified immutable commit SHA
         self.logs.push(format!("Fast-forwarding to pinned commit {}...", &target_sha[..12]));
         if let Err(e) = Self::run_git(&self.project_dir, &["merge", "--ff-only", &target_sha]) {
             self.status = UpdateStatus::Failed(format!("Git fast-forward failed: {}", e.trim()));
@@ -297,46 +329,30 @@ impl UpdateManager {
         if head_sha != target_sha {
             self.pending_commit = None;
             self.status = UpdateStatus::Failed(
-                "HEAD does not match pinned target commit; aborting build and keeping current shell running.".into(),
+                "HEAD does not match pinned target commit; keeping current shell running.".into(),
             );
             return;
         }
 
         self.pending_commit = None;
 
-        // Step 2: Run build.sh (abort and keep running shell on any failure)
-        self.logs.push("Rebuilding native helpers (visualizer, colors, status)...".into());
-        let build_sh = self.project_dir.join("build.sh");
-        if !build_sh.exists() {
-            self.status = UpdateStatus::Failed(
-                "build.sh not found; keeping current shell running.".into(),
-            );
-            return;
-        }
-        match Command::new("bash").arg(build_sh).current_dir(&self.project_dir).output() {
-            Ok(out) if out.status.success() => {
-                self.logs.push("Native helpers compiled successfully.".into());
-            }
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr);
+        // Step 3: Verify shipped helpers exist and are executable (no local compiler needed)
+        self.logs.push(format!("Verifying shipped {} helpers...", arch));
+        for rel in &required_helpers {
+            let helper_path = self.project_dir.join(rel);
+            if !Self::is_executable_file(&helper_path) {
                 let msg = format!(
-                    "build.sh failed (exit {:?}); keeping current shell running. {}",
-                    out.status.code(),
-                    err.trim()
+                    "Shipped helper '{}' is missing or not executable; keeping current shell running.",
+                    rel
                 );
                 self.logs.push(msg.clone());
                 self.status = UpdateStatus::Failed(msg);
                 return;
             }
-            Err(e) => {
-                let msg = format!("Failed to run build.sh: {}; keeping current shell running.", e);
-                self.logs.push(msg.clone());
-                self.status = UpdateStatus::Failed(msg);
-                return;
-            }
         }
+        self.logs.push("Shipped helpers verified.".into());
 
-        // Step 3: Restart Omarchy Shell only after build succeeded
+        // Step 4: Restart Omarchy Shell only after verification succeeded
         self.logs.push("Reloading Omarchy shell bar...".into());
         match Command::new("omarchy").args(["restart", "shell"]).output() {
             Ok(out) if out.status.success() => {
@@ -367,6 +383,21 @@ impl UpdateManager {
             .unwrap_or_else(|_| "unknown".into());
 
         self.status = UpdateStatus::Success("Update complete! Shell is running latest build.".into());
+    }
+
+    fn host_arch() -> Result<&'static str, String> {
+        match env::consts::ARCH {
+            "x86_64" => Ok("x86_64"),
+            "aarch64" => Ok("aarch64"),
+            other => Err(format!("Unsupported architecture '{}'.", other)),
+        }
+    }
+
+    fn is_executable_file(path: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
+            .unwrap_or(false)
     }
 
     fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -475,19 +506,37 @@ mod tests {
         let _ = fs::remove_dir_all(&bad_id);
     }
 
+    fn with_fake_omarchy(f: impl FnOnce(&Path)) {
+        use std::sync::{Mutex, OnceLock};
+        static PATH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        let _guard = PATH_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+
+        let fake_bin = make_temp_dir("fake-bin");
+        let marker = fake_bin.join("restarted");
+        let fake_omarchy = fake_bin.join("omarchy");
+        fs::write(&fake_omarchy, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display())).unwrap();
+        fs::set_permissions(&fake_omarchy, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let old_path = env::var("PATH").unwrap_or_default();
+        unsafe {
+            env::set_var("PATH", format!("{}:{}", fake_bin.display(), old_path));
+        }
+        f(&marker);
+        unsafe {
+            env::set_var("PATH", old_path);
+        }
+        let _ = fs::remove_dir_all(&fake_bin);
+    }
+
     #[test]
-    fn perform_update_keeps_shell_running_when_build_fails() {
-        let dir = make_temp_dir("build-fail");
+    fn perform_update_refuses_target_missing_helpers_without_advancing_head() {
+        let dir = make_temp_dir("missing-helpers");
         let base_sha = init_valid_repo(&dir, EXPECTED_REPO_HTTPS, EXPECTED_PLUGIN_ID);
 
-        // Create a second commit with a failing build.sh
-        fs::write(dir.join("build.sh"), "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
-        let commit_out = Command::new("git")
-            .args(["commit", "-am", "failing build"])
-            .current_dir(&dir)
-            .output()
-            .unwrap();
-        assert!(commit_out.status.success());
+        // Create a second commit that does NOT ship bin/<arch>/* helpers
+        fs::write(dir.join("README.md"), "updated\n").unwrap();
+        assert!(Command::new("git").args(["add", "README.md"]).current_dir(&dir).output().unwrap().status.success());
+        assert!(Command::new("git").args(["commit", "-m", "missing helpers"]).current_dir(&dir).output().unwrap().status.success());
         let next_sha = String::from_utf8_lossy(
             &Command::new("git")
                 .args(["rev-parse", "HEAD"])
@@ -500,24 +549,7 @@ mod tests {
         .to_string();
 
         // Reset HEAD back to base_sha while keeping next_sha reachable in the object db
-        let reset_out = Command::new("git")
-            .args(["reset", "--hard", &base_sha])
-            .current_dir(&dir)
-            .output()
-            .unwrap();
-        assert!(reset_out.status.success());
-
-        // Provide a fake `omarchy` binary that records whether restart was invoked
-        let fake_bin = make_temp_dir("fake-bin");
-        let marker = fake_bin.join("restarted");
-        let fake_omarchy = fake_bin.join("omarchy");
-        fs::write(&fake_omarchy, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display())).unwrap();
-        fs::set_permissions(&fake_omarchy, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let old_path = env::var("PATH").unwrap_or_default();
-        unsafe {
-            env::set_var("PATH", format!("{}:{}", fake_bin.display(), old_path));
-        }
+        assert!(Command::new("git").args(["reset", "--hard", &base_sha]).current_dir(&dir).output().unwrap().status.success());
 
         let mut mgr = UpdateManager {
             project_dir: dir.clone(),
@@ -529,17 +561,75 @@ mod tests {
             logs: Vec::new(),
         };
 
-        mgr.perform_update();
-
-        unsafe {
-            env::set_var("PATH", old_path);
-        }
-
-        assert!(matches!(mgr.status, UpdateStatus::Failed(_)), "expected Failed status, got {:?}", mgr.status);
-        assert!(!marker.exists(), "shell restart must NOT run after a failed build");
+        with_fake_omarchy(|marker| {
+            mgr.perform_update();
+            let head_after = String::from_utf8_lossy(
+                &Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout,
+            )
+            .trim()
+            .to_string();
+            assert!(matches!(mgr.status, UpdateStatus::Failed(_)), "expected Failed status, got {:?}", mgr.status);
+            assert_eq!(head_after, base_sha, "HEAD must NOT advance when target commit lacks shipped helpers");
+            assert!(!marker.exists(), "shell restart must NOT run when shipped helpers are missing");
+        });
 
         let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&fake_bin);
+    }
+
+    #[test]
+    fn perform_update_uses_shipped_helpers_without_running_build() {
+        let dir = make_temp_dir("shipped-ok");
+        let base_sha = init_valid_repo(&dir, EXPECTED_REPO_HTTPS, EXPECTED_PLUGIN_ID);
+        let arch = UpdateManager::host_arch().unwrap();
+
+        // Make build.sh fail if it were ever called
+        fs::write(dir.join("build.sh"), "#!/bin/sh\nexit 99\n").unwrap();
+        fs::create_dir_all(dir.join(format!("bin/{}", arch))).unwrap();
+        for rel in [
+            "bin/lumania-vis".to_string(),
+            "bin/lumania-colors".to_string(),
+            "bin/lumania-status".to_string(),
+            format!("bin/{}/lumania-vis", arch),
+            format!("bin/{}/lumania-colors", arch),
+            format!("bin/{}/lumania-status", arch),
+        ] {
+            let p = dir.join(rel);
+            fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(Command::new("git").args(["add", "."]).current_dir(&dir).output().unwrap().status.success());
+        assert!(Command::new("git").args(["commit", "-m", "ship helpers"]).current_dir(&dir).output().unwrap().status.success());
+        let next_sha = String::from_utf8_lossy(
+            &Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout,
+        )
+        .trim()
+        .to_string();
+
+        assert!(Command::new("git").args(["reset", "--hard", &base_sha]).current_dir(&dir).output().unwrap().status.success());
+
+        let mut mgr = UpdateManager {
+            project_dir: dir.clone(),
+            current_version: "0.2.0".into(),
+            current_commit: base_sha[..7].into(),
+            commit_message: "initial".into(),
+            pending_commit: Some(next_sha.clone()),
+            status: UpdateStatus::UpdateAvailable(1),
+            logs: Vec::new(),
+        };
+
+        with_fake_omarchy(|marker| {
+            mgr.perform_update();
+            let head_after = String::from_utf8_lossy(
+                &Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout,
+            )
+            .trim()
+            .to_string();
+            assert!(matches!(mgr.status, UpdateStatus::Success(_)), "expected Success status, got {:?}", mgr.status);
+            assert_eq!(head_after, next_sha, "HEAD should match pinned target commit");
+            assert!(marker.exists(), "shell restart should run after shipped helpers are verified");
+        });
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

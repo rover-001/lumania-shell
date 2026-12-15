@@ -437,6 +437,25 @@ Item {
           root.updateMessage = "Local changes detected; keeping current shell running."
           return
         }
+        root.appendLog("Checking shipped helpers in " + root.targetCommit.slice(0, 12) + "…")
+        updatePhase = "verify_target_helpers"
+        updateProc.command = [
+          "sh", "-c",
+          "sha=\"$2\"; arch=$(uname -m); " +
+          "case \"$arch\" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo \"Unsupported architecture: $arch\" >&2; exit 1 ;; esac; " +
+          "for f in \"bin/lumania-vis\" \"bin/lumania-colors\" \"bin/lumania-status\" \"bin/$arch/lumania-vis\" \"bin/$arch/lumania-colors\" \"bin/$arch/lumania-status\"; do " +
+          "git -c core.hooksPath=/dev/null -C \"$1\" cat-file -e \"$sha:$f\" || { echo \"Missing shipped helper $f in $sha\" >&2; exit 1; }; " +
+          "done",
+          "--", root.projectDir, root.targetCommit
+        ]
+        updateProc.running = true
+      } else if (phase === "verify_target_helpers") {
+        if (exitCode !== 0) {
+          root.targetCommit = ""
+          root.updateStatus = "failed"
+          root.updateMessage = "Target commit is missing helpers for this architecture; keeping current shell running."
+          return
+        }
         root.appendLog("Fast-forwarding to pinned commit " + root.targetCommit.slice(0, 12) + "…")
         updatePhase = "merge"
         updateProc.command = [
@@ -463,23 +482,31 @@ Item {
         if (exitCode !== 0 || headSha !== root.targetCommit) {
           root.targetCommit = ""
           root.updateStatus = "failed"
-          root.updateMessage = "HEAD commit mismatch; aborting build and keeping current shell running."
+          root.updateMessage = "HEAD commit mismatch; keeping current shell running."
           return
         }
         root.targetCommit = ""
-        root.appendLog("Building helpers…")
-        updatePhase = "build"
-        updateProc.command = ["bash", root.projectDir + "/build.sh"]
+        root.appendLog("Verifying shipped helpers on disk…")
+        updatePhase = "verify_helpers"
+        updateProc.command = [
+          "sh", "-c",
+          "arch=$(uname -m); " +
+          "case \"$arch\" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo \"Unsupported architecture: $arch\" >&2; exit 1 ;; esac; " +
+          "for f in \"bin/lumania-vis\" \"bin/lumania-colors\" \"bin/lumania-status\" \"bin/$arch/lumania-vis\" \"bin/$arch/lumania-colors\" \"bin/$arch/lumania-status\"; do " +
+          "[ -x \"$1/$f\" ] || { echo \"Missing or non-executable helper: $f\" >&2; exit 1; }; " +
+          "done",
+          "--", root.projectDir
+        ]
         updateProc.workingDirectory = root.projectDir
         updateProc.running = true
-      } else if (phase === "build") {
+      } else if (phase === "verify_helpers") {
         if (exitCode !== 0) {
           root.updateStatus = "failed"
-          root.updateMessage = "Build failed; keeping current shell running."
-          root.appendLog("Build failed (exit " + exitCode + "); keeping running shell.")
+          root.updateMessage = "Shipped helpers missing or not executable; keeping current shell running."
+          root.appendLog("Helper verification failed (exit " + exitCode + "); keeping running shell.")
           return
         }
-        root.appendLog("Build complete.")
+        root.appendLog("Shipped helpers verified.")
         root.updatePhase = "restart"
         root.updateFinished()
       }
