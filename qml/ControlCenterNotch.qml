@@ -256,9 +256,16 @@ Item {
 
   Process {
     id: statusActionProc
+    onExited: function(exitCode, exitStatus) {
+      root.refreshStatus()
+    }
+  }
+
+  Process {
+    id: wifiConnectProc
     onStarted: {
       if (root.pendingWifiPassword.length > 0) {
-        statusActionProc.write(root.pendingWifiPassword + "\n")
+        wifiConnectProc.write(root.pendingWifiPassword + "\n")
         root.pendingWifiPassword = ""
       }
     }
@@ -266,7 +273,7 @@ Item {
       var pending = root.pendingWifiConnect
       root.pendingWifiConnect = null
       root.pendingWifiPassword = ""
-      statusActionProc.stdinEnabled = false
+      wifiConnectProc.stdinEnabled = false
       if (pending && statusSubpanel) {
         statusSubpanel.wifiConnectFinished(
           exitCode === 0,
@@ -323,15 +330,15 @@ Item {
   }
 
   function connectWifi(ssid, password) {
-    if (!ssid) return
+    if (!ssid || wifiConnectProc.running) return
     var secret = password || ""
     root.pendingWifiConnect = { ssid: ssid }
     root.pendingWifiPassword = secret
-    statusActionProc.stdinEnabled = secret.length > 0
-    statusActionProc.command = secret.length > 0
+    wifiConnectProc.stdinEnabled = secret.length > 0
+    wifiConnectProc.command = secret.length > 0
       ? [root.backendScript, "--connect-wifi", ssid, "--password-stdin"]
       : [root.backendScript, "--connect-wifi", ssid]
-    statusActionProc.running = true
+    wifiConnectProc.running = true
   }
 
   function connectBluetooth(mac) {

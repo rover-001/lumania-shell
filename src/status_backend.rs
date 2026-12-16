@@ -444,7 +444,9 @@ fn main() {
             match cmd.spawn() {
                 Ok(mut child) => {
                     let write_result = child.stdin.take().map(|mut input| {
-                        writeln!(input, "802-11-wireless-security.psk:{pw}")
+                        // `nmcli --ask` prompts interactively for the passphrase
+                        // itself, unlike `passwd-file` which uses `key:value`.
+                        writeln!(input, "{pw}")
                     });
                     if write_result.is_some_and(|result| result.is_err()) {
                         let _ = child.kill();
