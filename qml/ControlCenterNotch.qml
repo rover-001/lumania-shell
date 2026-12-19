@@ -341,9 +341,17 @@ Item {
     wifiConnectProc.running = true
   }
 
+  Process {
+    id: btConnectProc
+    onExited: function(exitCode, exitStatus) {
+      root.refreshStatus()
+    }
+  }
+
   function connectBluetooth(mac) {
-    if (!mac) return
-    runStatusAction(["--connect-bt", mac])
+    if (!mac || btConnectProc.running) return
+    btConnectProc.command = [root.backendScript, "--connect-bt", mac]
+    btConnectProc.running = true
   }
 
   function disconnectBluetooth(mac) {

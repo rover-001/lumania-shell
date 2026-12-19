@@ -426,6 +426,84 @@ fn get_battery_status() -> BatteryStatus {
     battery
 }
 
+fn connect_bluetooth(mac: &str) -> i32 {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let info = run_cmd(&["bluetoothctl", "info", mac]);
+    if info.lines().any(|line| line.trim() == "Connected: yes") {
+        return 0;
+    }
+    let already_paired = info.lines().any(|line| line.trim() == "Paired: yes");
+
+    // `bluetoothctl` ignores pairing prompts in non-interactive mode and never
+    // registers an agent there, so `bluetoothctl pair` times out on every
+    // device that needs authentication. Run it interactively with a
+    // NoInputNoOutput agent (just-works pairing) and keep stdin open until the
+    // queued commands finish, since closing stdin early makes readline quit.
+    let mut child = match Command::new("bluetoothctl")
+        .args(["--agent", "NoInputNoOutput"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return 1,
+    };
+
+    let mut script = String::from("default-agent\n");
+    if !already_paired {
+        script.push_str(&format!("pair {mac}\n"));
+    }
+    script.push_str(&format!("trust {mac}\n"));
+    script.push_str(&format!("connect {mac}\n"));
+    script.push_str("quit\n");
+
+    let stdin = child.stdin.take();
+    if let Some(mut input) = stdin {
+        // Give bluetoothctl a moment to register its agent with bluetoothd
+        // before the queued commands run.
+        thread::sleep(Duration::from_millis(200));
+        if input.write_all(script.as_bytes()).is_err() || input.flush().is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return 1;
+        }
+        // Hold the pipe open while the queued commands run.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(_) => break,
+            }
+        }
+        drop(input);
+    } else {
+        let _ = child.wait();
+    }
+
+    let connected_info = run_cmd(&["bluetoothctl", "info", mac]);
+    if connected_info
+        .lines()
+        .any(|line| line.trim() == "Connected: yes")
+    {
+        0
+    } else {
+        1
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let iface = get_active_wifi_interface();
@@ -521,19 +599,7 @@ fn main() {
             }
             "--connect-bt" => {
                 if args.len() > 2 {
-                    let mac = &args[2];
-                    let info = run_cmd(&["bluetoothctl", "info", mac]);
-                    if !info.contains("Paired: yes") {
-                        let _ = Command::new("bluetoothctl")
-                            .args(["--timeout", "10", "pair", mac])
-                            .status();
-                        let _ = Command::new("bluetoothctl")
-                            .args(["trust", mac])
-                            .status();
-                    }
-                    let _ = Command::new("bluetoothctl")
-                        .args(["--timeout", "12", "connect", mac])
-                        .status();
+                    std::process::exit(connect_bluetooth(&args[2]));
                 }
                 return;
             }
