@@ -259,10 +259,12 @@ Item {
     id: statusActionProc
     onExited: function(exitCode, exitStatus) {
       root.refreshStatus()
-      if (statusSubpanel && statusSubpanel.isOpen
-          && statusSubpanel.activeTab === "bluetooth"
-          && root.btData.enabled) {
-        root.scanBluetoothIfNeeded()
+      if (statusSubpanel && statusSubpanel.isOpen) {
+        if (statusSubpanel.activeTab === "bluetooth" && root.btData.enabled) {
+          root.scanBluetoothIfNeeded()
+        } else if (statusSubpanel.activeTab === "wifi" && root.wifiData.enabled) {
+          root.rescanWifi()
+        }
       }
     }
   }
@@ -312,13 +314,22 @@ Item {
     runStatusAction(["--set-dns", preset])
   }
 
-  function rescanWifi() {
-    if (!root.wifiData.enabled || statusActionProc.running) return
+  Process {
+    id: wifiScanProc
+    command: [root.backendScript, "--rescan-wifi"]
+    onExited: function(exitCode, exitStatus) {
+      root.isRescanningWifi = false
+      root.refreshStatus()
+    }
+  }
+
+  function rescanWifi(force) {
+    if (!root.wifiData.enabled || wifiScanProc.running) return
     var now = Date.now()
-    if (now - root.lastWifiScan < 25000) return
+    if (!force && now - root.lastWifiScan < 5000) return
     root.lastWifiScan = now
     root.isRescanningWifi = true
-    runStatusAction(["--rescan-wifi"])
+    wifiScanProc.running = true
   }
 
   Process {
@@ -327,10 +338,10 @@ Item {
     onExited: root.refreshStatus()
   }
 
-  function scanBluetoothIfNeeded() {
+  function scanBluetoothIfNeeded(force) {
     if (!root.btData.enabled || btScanProc.running) return
     var now = Date.now()
-    if (now - root.lastBtScan < 4000) return
+    if (!force && now - root.lastBtScan < 4000) return
     root.lastBtScan = now
     btScanProc.running = true
   }
@@ -558,11 +569,11 @@ Item {
 
   Timer {
     id: wifiScanTimer
-    interval: 30000
+    interval: 10000
     running: Boolean(statusSubpanel && statusSubpanel.isOpen
       && statusSubpanel.activeTab === "wifi" && root.wifiData.enabled)
     repeat: true
-    onTriggered: root.rescanWifi()
+    onTriggered: root.rescanWifi(false)
   }
 
   Timer {
@@ -571,14 +582,15 @@ Item {
     running: Boolean(statusSubpanel && statusSubpanel.isOpen
       && statusSubpanel.activeTab === "bluetooth" && root.btData.enabled)
     repeat: true
-    onTriggered: root.scanBluetoothIfNeeded()
+    onTriggered: root.scanBluetoothIfNeeded(false)
   }
 
   Timer {
     id: btRefreshTimer
     interval: 2000
     running: Boolean(statusSubpanel && statusSubpanel.isOpen
-      && statusSubpanel.activeTab === "bluetooth" && root.btData.enabled)
+      && ((statusSubpanel.activeTab === "bluetooth" && root.btData.enabled)
+          || (statusSubpanel.activeTab === "wifi" && root.wifiData.enabled)))
     repeat: true
     onTriggered: root.refreshStatus()
   }
@@ -1775,7 +1787,8 @@ Item {
 
     onSetDnsRequested: function(preset) { root.setDns(preset) }
     onToggleWifiRequested: root.toggleWifi()
-    onRescanWifiRequested: root.rescanWifi()
+    onRescanWifiRequested: root.rescanWifi(true)
+    onScanBluetoothRequested: root.scanBluetoothIfNeeded(true)
     onConnectWifiRequested: function(ssid, password) { root.connectWifi(ssid, password) }
     onToggleBluetoothRequested: root.toggleBluetooth()
     onConnectBluetoothRequested: function(mac) { root.connectBluetooth(mac) }

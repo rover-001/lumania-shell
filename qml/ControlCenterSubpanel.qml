@@ -72,6 +72,7 @@ Item {
   // Actions requested upwards (the control center owns the backend process)
   signal toggleWifiRequested()
   signal rescanWifiRequested()
+  signal scanBluetoothRequested()
   signal connectWifiRequested(string ssid, string password)
   signal toggleBluetoothRequested()
   signal connectBluetoothRequested(string mac)
@@ -232,11 +233,15 @@ Item {
         : (root.activeTab === "dns" ? root.dnsPresets.length : root.btDevices.length))
 
   // Height follows the row count so the panel never carries empty space.
+  // Wi-Fi and Bluetooth include a compact header row with a rescan trigger.
+  readonly property real tabHeaderHeight: (root.activeTab === "wifi" && !root.passwordPromptOpen) || root.activeTab === "bluetooth"
+    ? 26
+    : 0
   // Critically damped: the mask window must never overshoot past the bounds.
   FluidSpring {
     id: heightSpring
     target: Math.min(frameConfig.controlSubpanelHeight,
-                     root.verticalPadding + (Math.max(1, root.activeRowCount) * root.rowPitch))
+                     root.verticalPadding + root.tabHeaderHeight + (Math.max(1, root.activeRowCount) * root.rowPitch))
     response: 0.32
     dampingFraction: 1.0
     epsilon: 0.5
@@ -371,8 +376,49 @@ Item {
       anchors.rightMargin: cardShape.flareR + 14
       anchors.topMargin: cardShape.flareR + 8
       anchors.bottomMargin: cardShape.flareR + 8
-      spacing: 8
+      spacing: 6
       visible: root.activeTab === "wifi"
+
+      RowLayout {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 20
+        visible: !root.passwordPromptOpen
+        spacing: 6
+
+        Text {
+          text: !root.wifiData.enabled
+            ? "Wi-Fi"
+            : (root.isRescanningWifi ? "Scanning for networks..." : "Wi-Fi")
+          font.family: root.fontFamily
+          font.pixelSize: 10
+          font.weight: Font.DemiBold
+          color: Qt.rgba(255, 255, 255, root.isRescanningWifi ? 0.90 : 0.65)
+          Layout.fillWidth: true
+          elide: Text.ElideRight
+        }
+
+        Rectangle {
+          width: 20
+          height: 20
+          radius: 10
+          visible: root.wifiData.enabled
+          color: wifiScanHover.hovered ? Qt.rgba(255, 255, 255, 0.16) : "transparent"
+
+          HoverHandler { id: wifiScanHover }
+          TapHandler {
+            enabled: !root.isRescanningWifi
+            onTapped: root.rescanWifiRequested()
+          }
+
+          Text {
+            anchors.centerIn: parent
+            text: "󰑐"
+            font.family: root.iconFont
+            font.pixelSize: 12
+            color: Qt.rgba(255, 255, 255, root.isRescanningWifi ? 0.40 : 0.80)
+          }
+        }
+      }
 
       // Available networks — bare list, no enclosing box
       Item {
@@ -673,8 +719,48 @@ Item {
       anchors.rightMargin: cardShape.flareR + 14
       anchors.topMargin: cardShape.flareR + 8
       anchors.bottomMargin: cardShape.flareR + 8
-      spacing: 8
+      spacing: 6
       visible: root.activeTab === "bluetooth"
+
+      RowLayout {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 20
+        spacing: 6
+
+        Text {
+          text: !root.btData.enabled
+            ? "Bluetooth"
+            : (root.isScanningBt ? "Scanning for devices..." : "Bluetooth")
+          font.family: root.fontFamily
+          font.pixelSize: 10
+          font.weight: Font.DemiBold
+          color: Qt.rgba(255, 255, 255, root.isScanningBt ? 0.90 : 0.65)
+          Layout.fillWidth: true
+          elide: Text.ElideRight
+        }
+
+        Rectangle {
+          width: 20
+          height: 20
+          radius: 10
+          visible: root.btData.enabled
+          color: btScanHover.hovered ? Qt.rgba(255, 255, 255, 0.16) : "transparent"
+
+          HoverHandler { id: btScanHover }
+          TapHandler {
+            enabled: !root.isScanningBt
+            onTapped: root.scanBluetoothRequested()
+          }
+
+          Text {
+            anchors.centerIn: parent
+            text: "󰑐"
+            font.family: root.iconFont
+            font.pixelSize: 12
+            color: Qt.rgba(255, 255, 255, root.isScanningBt ? 0.40 : 0.80)
+          }
+        }
+      }
 
       // Paired & known devices — bare list, no enclosing box
       Item {
