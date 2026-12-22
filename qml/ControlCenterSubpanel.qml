@@ -53,6 +53,7 @@ Item {
     devices: []
   })
   property bool isRescanningWifi: false
+  property bool isScanningBt: false
   property var dnsData: ({
     current: "",
     preset: "dhcp"
@@ -761,7 +762,9 @@ Item {
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
           visible: !root.btData.enabled || btList.count === 0
-          text: root.btData.enabled ? "No devices found" : "Bluetooth off"
+          text: !root.btData.enabled
+            ? "Bluetooth off"
+            : (root.isScanningBt ? "Scanning for devices..." : "No devices found")
           font.family: root.fontFamily
           font.pixelSize: 11
           color: Qt.rgba(255, 255, 255, 0.60)

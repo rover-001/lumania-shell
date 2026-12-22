@@ -215,6 +215,7 @@ struct BtDevice {
 
 struct BtStatus {
     enabled: bool,
+    discovering: bool,
     connected_count: usize,
     devices: Vec<BtDevice>,
 }
@@ -222,10 +223,12 @@ struct BtStatus {
 fn get_bluetooth_status() -> BtStatus {
     let show_out = run_cmd(&["bluetoothctl", "show"]);
     let enabled = show_out.contains("Powered: yes");
+    let discovering = show_out.contains("Discovering: yes");
 
     if !enabled {
         return BtStatus {
             enabled: false,
+            discovering: false,
             connected_count: 0,
             devices: Vec::new(),
         };
@@ -316,6 +319,7 @@ fn get_bluetooth_status() -> BtStatus {
 
     BtStatus {
         enabled: true,
+        discovering,
         connected_count,
         devices,
     }
@@ -610,16 +614,20 @@ fn main() {
                 return;
             }
             "--scan-bt" => {
-                // Active discovery so nearby, not-yet-paired devices surface too.
+                // Run active discovery synchronously so the caller's Process
+                // accurately tracks scanning state and owns bluetoothctl's
+                // lifetime. Nearby unpaired devices stream into status polls
+                // while this runs.
                 let show = run_cmd(&["bluetoothctl", "show"]);
-                if !show.contains("Discovering: yes") {
-                    let _ = Command::new("bluetoothctl")
-                        .args(["--timeout", "12", "scan", "on"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn();
+                if !show.contains("Powered: yes") || show.contains("Discovering: yes") {
+                    return;
                 }
+                let _ = Command::new("bluetoothctl")
+                    .args(["--timeout", "10", "scan", "on"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
                 return;
             }
             "--set-dns" => {
@@ -685,6 +693,7 @@ fn main() {
     // Bluetooth
     json.push_str("\"bluetooth\":{");
     json.push_str(&format!("\"enabled\":{},", bt.enabled));
+    json.push_str(&format!("\"discovering\":{},", bt.discovering));
     json.push_str(&format!("\"connectedCount\":{},", bt.connected_count));
     json.push_str("\"devices\":[");
     for (i, dev) in bt.devices.iter().take(10).enumerate() {

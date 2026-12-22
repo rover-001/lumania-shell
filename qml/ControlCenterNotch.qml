@@ -218,6 +218,7 @@ Item {
   })
 
   property bool isRescanningWifi: false
+  readonly property bool isScanningBt: btScanProc.running || Boolean(root.btData && root.btData.discovering)
   property double lastWifiScan: 0
   property double lastBtScan: 0
   property string debugTab: ""
@@ -258,6 +259,11 @@ Item {
     id: statusActionProc
     onExited: function(exitCode, exitStatus) {
       root.refreshStatus()
+      if (statusSubpanel && statusSubpanel.isOpen
+          && statusSubpanel.activeTab === "bluetooth"
+          && root.btData.enabled) {
+        root.scanBluetoothIfNeeded()
+      }
     }
   }
 
@@ -324,7 +330,7 @@ Item {
   function scanBluetoothIfNeeded() {
     if (!root.btData.enabled || btScanProc.running) return
     var now = Date.now()
-    if (now - root.lastBtScan < 12000) return
+    if (now - root.lastBtScan < 4000) return
     root.lastBtScan = now
     btScanProc.running = true
   }
@@ -1763,6 +1769,7 @@ Item {
     wifiData: root.wifiData
     btData: root.btData
     isRescanningWifi: root.isRescanningWifi
+    isScanningBt: root.isScanningBt
     dnsData: root.dnsData
     reduceMotion: root.reduceMotion
 
