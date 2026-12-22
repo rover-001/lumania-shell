@@ -448,7 +448,7 @@ Item {
 
   Process {
     id: nightLightProbe
-    command: ["sh", "-c", "omarchy-shell nightlight status 2>/dev/null | jq -r '.enabled // false' 2>/dev/null || echo false"]
+    command: ["sh", "-c", "if command -v omarchy-shell >/dev/null 2>&1; then omarchy-shell nightlight status 2>/dev/null | jq -r '.enabled // false' 2>/dev/null || echo false; elif pgrep -x hyprsunset >/dev/null || pgrep -x wlsunset >/dev/null; then echo true; else echo false; fi"]
     stdout: StdioCollector {
       onStreamFinished: {
         var str = String(text || "").trim()
@@ -459,7 +459,7 @@ Item {
 
   Process {
     id: nightLightToggleProc
-    command: ["sh", "-c", "omarchy-shell nightlight toggle || omarchy-toggle-nightlight 2>/dev/null"]
+    command: ["sh", "-c", "if command -v omarchy-shell >/dev/null 2>&1; then omarchy-shell nightlight toggle || omarchy-toggle-nightlight 2>/dev/null; elif pgrep -x hyprsunset >/dev/null; then pkill -x hyprsunset; elif command -v hyprsunset >/dev/null; then hyprsunset -t 4000 >/dev/null 2>&1 & elif pgrep -x wlsunset >/dev/null; then pkill -x wlsunset; elif command -v wlsunset >/dev/null; then wlsunset -t 4000 -T 6500 >/dev/null 2>&1 & else notify-send 'Night Light' 'Install hyprsunset or wlsunset to enable Night Light'; fi"]
     onExited: root.refreshNightLight()
   }
 
@@ -480,7 +480,7 @@ Item {
 
   Process {
     id: recordProbe
-    command: ["sh", "-c", "pgrep -f '^gpu-screen-recorder' >/dev/null && echo 1 || echo 0"]
+    command: ["sh", "-c", "(pgrep -x wf-recorder >/dev/null || pgrep -f '^gpu-screen-recorder' >/dev/null) && echo 1 || echo 0"]
     stdout: StdioCollector {
       onStreamFinished: {
         var str = String(text || "").trim()
@@ -491,7 +491,7 @@ Item {
 
   Process {
     id: recordToggleProc
-    command: ["sh", "-c", "if pgrep -f '^gpu-screen-recorder' >/dev/null; then omarchy-capture-screenrecording --stop-recording; else omarchy-capture-screenrecording; fi"]
+    command: ["sh", "-c", "if command -v omarchy-capture-screenrecording >/dev/null 2>&1; then if pgrep -f '^gpu-screen-recorder' >/dev/null; then omarchy-capture-screenrecording --stop-recording; else omarchy-capture-screenrecording; fi; elif pgrep -x wf-recorder >/dev/null; then pkill -INT -x wf-recorder; elif command -v wf-recorder >/dev/null; then mkdir -p ~/Videos && wf-recorder -f ~/Videos/recording-$(date +%Y%m%d-%H%M%S).mp4 >/dev/null 2>&1 & else notify-send 'Screen Recording' 'Install wf-recorder to enable screen recording'; fi"]
     onExited: root.refreshRecord()
   }
 

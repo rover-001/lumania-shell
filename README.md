@@ -2,7 +2,7 @@
 
 # Lumania Shell
 
-**A desktop shell for Omarchy / Hyprland, built with Quickshell.**
+**A desktop shell for Omarchy & Arch Linux / Hyprland, built with Quickshell.**
 
 [![Hyprland](https://img.shields.io/badge/Hyprland-58E1FF?style=for-the-badge&logo=hyprland&logoColor=black)](https://hyprland.org)
 [![Omarchy](https://img.shields.io/badge/Omarchy-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://omarchy.org)
@@ -54,10 +54,11 @@ lumania shell/
 
 ## Requirements
 
-- Omarchy (Arch Linux) with Hyprland and `omarchy-shell` / Quickshell
+- Omarchy or **vanilla Arch Linux** with Hyprland and Quickshell
 - PipeWire (for the visualizer)
 - `rustc` (only to rebuild the helpers)
-- `python3` (for `lumania-focus` and `lumania-call-status`: focusing apps from notifications, detecting voice calls)
+- `python3` (for `lumania-focus`, `lumania-call-status`, and the fallback local icon index)
+- Optional (vanilla Arch): `hyprpaper` (wallpaper applying), `hyprsunset` or `wlsunset` (night light), `wf-recorder` (screen recording), `zen-lock` or `hyprlock` (lock button), and a terminal emulator (`ghostty`, `kitty`, `foot`, or `alacritty`) for `Terminal=true` apps
 - Optional: `ydotool` and `jq` for the island's hang-up button (`lumania-call-cut`). It clicks Discord's Disconnect button, so it currently works only with Discord in its default layout.
 
 ## Getting started

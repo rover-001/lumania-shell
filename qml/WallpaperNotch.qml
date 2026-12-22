@@ -332,8 +332,8 @@ Item {
     // Canonical paths so the list can be compared against the live symlink
     // target (~/.local/state/omarchy/current/background).
     root.scanEpoch = root.catalogueEpoch
-    listProc.command = ["sh", "-c", parts.join("; ")
-      + " | while IFS= read -r f; do readlink -f \"$f\"; done | sort -u"]
+    listProc.command = ["sh", "-c", "{ " + parts.join("; ")
+      + "; } | while IFS= read -r f; do readlink -f \"$f\"; done | sort -u"]
     listProc.running = true
   }
 
@@ -493,9 +493,12 @@ Item {
     // $1 = canonical original (the state symlink the color engine watches)
     // $2 = render source (fast twin when the original is heavy)
     applyProc.command = ["sh", "-c",
-      "ln -nsf -- \"$1\" \"$HOME/.local/state/omarchy/current/background\" && { "
+      "mkdir -p \"$HOME/.local/state/omarchy/current\" && ln -nsf -- \"$1\" \"$HOME/.local/state/omarchy/current/background\"; "
+      + "if command -v omarchy-shell >/dev/null 2>&1; then { "
       + "qs ipc -n -p \"$OMARCHY_PATH/shell\" call -- background " + root.backgroundMode + " \"$2\""
-      + " || omarchy-shell -q background " + root.backgroundMode + " \"$2\"; }",
+      + " || omarchy-shell -q background " + root.backgroundMode + " \"$2\"; }; "
+      + "else hyprctl hyprpaper wallpaper \",$1,cover\" >/dev/null 2>&1 || true; "
+      + "printf 'splash = false\n\nwallpaper {\n    monitor =\n    path = %s\n    fit_mode = cover\n}\n' \"$1\" > \"$HOME/.config/hypr/hyprpaper.conf\"; fi",
       "lumania-wallpaper", path, root.fastPathFor(path)]
     applyProc.running = true
   }

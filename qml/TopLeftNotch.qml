@@ -38,7 +38,7 @@ Item {
   // Session & Power Actions (Clean typography, outline icons, no blocky blobs)
   // -------------------------------------------------------------------------
   readonly property var sessionActions: [
-    { id: "lock", glyph: "\uf023", label: "Lock", command: ["omarchy-system-lock"], requiresConfirm: false, hoverBg: Qt.rgba(255, 255, 255, 0.16) },
+    { id: "lock", glyph: "\uf023", label: "Lock", command: ["sh", "-c", "if command -v omarchy-system-lock >/dev/null 2>&1; then exec omarchy-system-lock; elif command -v zen-lock >/dev/null 2>&1; then exec zen-lock lock; elif command -v hyprlock >/dev/null 2>&1; then exec hyprlock; else exec loginctl lock-session; fi"], requiresConfirm: false, hoverBg: Qt.rgba(255, 255, 255, 0.16) },
     { id: "suspend", glyph: "\uF186", label: "Suspend", command: ["systemctl", "suspend"], requiresConfirm: true, hoverBg: Qt.rgba(255, 255, 255, 0.24) },
     { id: "hibernate", glyph: "\uF2DC", label: "Hibernate", command: ["systemctl", "hibernate"], requiresConfirm: true, hoverBg: Qt.rgba(255, 255, 255, 0.24) }
   ]

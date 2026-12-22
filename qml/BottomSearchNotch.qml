@@ -194,8 +194,69 @@ Item {
     Quickshell.execDetached(["bash", "-c", "mkdir -p ~/.local/state/lumania && cat << 'EOF' > ~/.local/state/lumania/recent_apps.json\n" + jsonStr + "\nEOF"])
   }
 
+  // Local fallback icon index (fixes missing icons on vanilla Arch where Qt/Quickshell theme lookup can be empty)
+  property var localIconIndex: ({})
+  property int iconIndexVersion: 0
+
+  Process {
+    id: iconIndexProbe
+    running: true
+    command: ["python3", "-c",
+      "import json, os, pathlib, re\n" +
+      "home = pathlib.Path.home()\n" +
+      "dirs = [home/'.local/share/icons/hicolor', home/'.local/share/icons', home/'.local/share/pixmaps', pathlib.Path('/usr/share/icons/hicolor'), pathlib.Path('/usr/share/icons/Adwaita'), pathlib.Path('/usr/share/pixmaps')]\n" +
+      "rank_map = {'scalable': 900, '512x512': 512, '256x256': 256, '192x192': 192, '128x128': 128, '96x96': 96, '64x64': 64, '48x48': 48, '32x32': 32, '24x24': 24, '16x16': 16}\n" +
+      "best = {}\n" +
+      "for d in dirs:\n" +
+      "    if not d.is_dir(): continue\n" +
+      "    is_top = (d == home/'.local/share/icons')\n" +
+      "    it = d.iterdir() if is_top else d.rglob('*')\n" +
+      "    for p in it:\n" +
+      "        if not p.is_file(): continue\n" +
+      "        if p.suffix.lower() not in ('.png', '.svg', '.xpm'): continue\n" +
+      "        s = str(p)\n" +
+      "        if '/cursors/' in s: continue\n" +
+      "        score = 300 if d.name == 'pixmaps' or is_top else 50\n" +
+      "        for k, v in rank_map.items():\n" +
+      "            if f'/{k}/' in s: score = v; break\n" +
+      "        if '/apps/' in s: score += 100\n" +
+      "        if p.suffix.lower() == '.svg': score += 10\n" +
+      "        if str(d).startswith(str(home)): score += 1000\n" +
+      "        stem = p.stem\n" +
+      "        for key in (stem, stem.lower()):\n" +
+      "            if key not in best or score > best[key][0]:\n" +
+      "                best[key] = (score, 'file://' + s)\n" +
+      "print(json.dumps({k: v[1] for k, v in best.items()}))\n"
+    ]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var parsed = JSON.parse(String(text || "{}"))
+          if (parsed && typeof parsed === "object") {
+            root.localIconIndex = parsed
+            root.iconIndexVersion += 1
+          }
+        } catch (e) {}
+      }
+    }
+  }
+
+  function lookupLocalIcon(candidates) {
+    var idx = root.localIconIndex
+    if (!idx) return ""
+    for (var i = 0; i < candidates.length; i++) {
+      var c = String(candidates[i] || "").trim()
+      if (!c) continue
+      if (idx[c]) return idx[c]
+      var cl = c.toLowerCase()
+      if (idx[cl]) return idx[cl]
+    }
+    return ""
+  }
+
   // Multi-tier robust icon resolver
   function resolveAppIcon(rawIcon, name, id) {
+    var _v = root.iconIndexVersion // reactive dependency when local icon index finishes loading
     var ic = String(rawIcon || "").trim()
 
     if (!ic) {
@@ -211,6 +272,20 @@ Item {
     // 1. Direct file or URI path
     if (ic.indexOf("file://") === 0 || ic.indexOf("image://") === 0) return ic
     if (ic.charAt(0) === "/") return "file://" + ic
+
+    // Build candidate list for local icon index fallback
+    var localCandidates = [ic]
+    if (ic.indexOf(".") > 0) {
+      localCandidates.push(ic.substring(0, ic.lastIndexOf(".")))
+      var segs = ic.split(".")
+      localCandidates.push(segs[segs.length - 1])
+    }
+    if (id) localCandidates.push(String(id).replace(/\.desktop$/, "").trim())
+    if (name) localCandidates.push(String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+
+    // 1.5 Prefer direct local file index (reliable across all icons on Arch)
+    var localHit = root.lookupLocalIcon(localCandidates)
+    if (localHit) return localHit
 
     // 2. Omarchy Shell appLibrary iconSource
     if (root.shell && root.shell.appLibrary && typeof root.shell.appLibrary.iconSource === "function") {
@@ -524,6 +599,16 @@ Item {
       return
     }
 
+    if (item.entry && item.entry.runInTerminal) {
+      var termCmd = item.entry.command || []
+      if (termCmd.length > 0) {
+        Quickshell.execDetached(["sh", "-c",
+          "for t in ghostty kitty foot alacritty; do if command -v \"$t\" >/dev/null 2>&1; then exec \"$t\" -e \"$@\"; fi; done; exec xdg-terminal-exec \"$@\"",
+          "lumania-term"].concat(termCmd))
+        return
+      }
+    }
+
     if (item.entry && typeof item.entry.execute === "function") {
       item.entry.execute()
       return
@@ -536,6 +621,7 @@ Item {
   Connections {
     target: DesktopEntries.applications
     function onValuesChanged() {
+      if (!iconIndexProbe.running) iconIndexProbe.running = true
       if (root.appsLoaded) root.refreshApps()
     }
   }

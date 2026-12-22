@@ -1,0 +1,3 @@
+module qs.Ui
+ScreenMoveRemap 1.0 ScreenMoveRemap.qml
+PopupCard 1.0 PopupCard.qml
