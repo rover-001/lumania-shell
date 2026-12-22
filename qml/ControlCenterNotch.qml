@@ -641,10 +641,11 @@ Item {
 
   Process {
     id: powerProc
-    command: ["powerprofilesctl", "get"]
+    command: ["sh", "-c", "if command -v powerprofilesctl >/dev/null 2>&1; then powerprofilesctl get; elif [ -r /sys/firmware/acpi/platform_profile ]; then cat /sys/firmware/acpi/platform_profile; fi"]
     stdout: SplitParser {
       onRead: function(line) {
         var str = String(line || "").trim()
+        if (str === "low-power") str = "power-saver"
         if (str === "power-saver" || str === "balanced" || str === "performance") {
           root.activePowerProfile = str
         }
@@ -670,12 +671,20 @@ Item {
 
   Process {
     id: powerSetter
-    onExited: powerProc.running = true
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.warn("Lumania: power profile switch failed (exit " + exitCode + ")")
+      if (!powerProc.running) powerProc.running = true
+    }
   }
 
   function setPowerProfile(profile) {
-    root.activePowerProfile = profile
-    powerSetter.command = ["powerprofilesctl", "set", profile]
+    if (powerSetter.running || ["power-saver", "balanced", "performance"].indexOf(profile) < 0) return
+    // power-profiles-daemon is optional on the standalone Arch setup. Fall
+    // back to the firmware's ACPI profile interface when its CLI is absent.
+    // The firmware calls the UI's "power-saver" profile "low-power".
+    powerSetter.command = ["sh", "-c",
+      "profile=\"$1\"; [ \"$profile\" != power-saver ] || profile=low-power; if command -v powerprofilesctl >/dev/null 2>&1; then powerprofilesctl set \"$1\"; elif command -v pkexec >/dev/null 2>&1 && [ -r /sys/firmware/acpi/platform_profile ]; then exec pkexec /usr/bin/sh -c 'printf \"%s\\n\" \"$1\" > /sys/firmware/acpi/platform_profile' sh \"$profile\"; else exit 127; fi",
+      "lumania-power-profile", profile]
     powerSetter.running = true
   }
 
