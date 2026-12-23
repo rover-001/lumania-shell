@@ -2,12 +2,13 @@
 
 # Lumania Shell
 
-**A desktop shell for Omarchy & Arch Linux / Hyprland, built with Quickshell.**
+**A desktop shell for Arch Linux / Hyprland, built with Quickshell.**
 
+[![Arch Linux](https://img.shields.io/badge/Arch%20Linux-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://archlinux.org)
 [![Hyprland](https://img.shields.io/badge/Hyprland-58E1FF?style=for-the-badge&logo=hyprland&logoColor=black)](https://hyprland.org)
-[![Omarchy](https://img.shields.io/badge/Omarchy-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://omarchy.org)
 [![Quickshell](https://img.shields.io/badge/Quickshell-QML-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://quickshell.org)
 [![Rust](https://img.shields.io/badge/Rust-helpers-CE422B?style=for-the-badge&logo=rust&logoColor=white)](#)
+[![Omarchy](https://img.shields.io/badge/Omarchy-supported-1E1E2E?style=for-the-badge)](https://omarchy.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](#license)
 
 <img src="assets/showcase.gif" alt="Lumania Shell showcase" width="100%">
@@ -22,7 +23,7 @@
 
 ## Features
 
-Lumania replaces the Omarchy bar with a thin frame around your screen plus a set of pop-out panels ("notches") on its edges:
+Lumania runs on **any Arch Linux / Hyprland** setup (and also works as an Omarchy bar plugin). It wraps your screen in a thin frame with a set of pop-out panels ("notches") on its edges:
 
 | Where | File | What it does |
 | --- | --- | --- |
@@ -36,17 +37,18 @@ Lumania replaces the Omarchy bar with a thin frame around your screen plus a set
 
 The wallpaper tone also drives the keyboard backlight where the hardware exposes writable RGB (see [Keyboard backlight sync](#keyboard-backlight-sync)).
 
-Entry point is `qml/IslandBar.qml` (registered as the Omarchy bar plugin `lumania.island` in `manifest.json`).
+Entry point is `qml/IslandBar.qml` (loaded via `standalone/shell.qml` on vanilla Arch, or registered as the Omarchy bar plugin `lumania.island` in `manifest.json`).
 
 ## Repository layout
 
 ```
 lumania shell/
-├── manifest.json      # Omarchy plugin manifest (bar entry point)
 ├── qml/               # Quickshell UI: frame, island, notches, windows
+├── standalone/        # standalone Arch Linux / Hyprland entry point & shims
 ├── bin/               # runtime executables (native helpers + launcher wrappers)
 ├── src/               # Rust sources for the native helpers
 ├── app/               # GPUI settings & updates app (Cargo project)
+├── manifest.json      # Omarchy plugin manifest (bar entry point)
 ├── assets/            # screenshots and logo
 ├── packaging/         # .desktop entry
 └── build.sh           # rebuilds every native helper into bin/
@@ -54,16 +56,43 @@ lumania shell/
 
 ## Requirements
 
-- Omarchy or **vanilla Arch Linux** with Hyprland and Quickshell
+- **Arch Linux** with Hyprland and Quickshell (works standalone or on Omarchy)
 - PipeWire (for the visualizer)
 - `rustc` (only to rebuild the helpers)
 - `python3` (for `lumania-focus`, `lumania-call-status`, and the fallback local icon index)
-- Optional (vanilla Arch): `hyprpaper` (wallpaper applying), `hyprsunset` or `wlsunset` (night light), `wf-recorder` (screen recording), `zen-lock` or `hyprlock` (lock button), and a terminal emulator (`ghostty`, `kitty`, `foot`, or `alacritty`) for `Terminal=true` apps
+- Optional (standalone Arch): `hyprpaper` (wallpaper applying), `hyprsunset` or `wlsunset` (night light), `wf-recorder` (screen recording), `zen-lock` or `hyprlock` (lock button), and a terminal emulator (`ghostty`, `kitty`, `foot`, or `alacritty`) for `Terminal=true` apps
 - Optional: `ydotool` and `jq` for the island's hang-up button (`lumania-call-cut`). It clicks Discord's Disconnect button, so it currently works only with Discord in its default layout.
 
 ## Getting started
 
-**1. Install from the Omarchy plugin marketplace** (or straight from git):
+### Option A: Standalone Arch Linux / Hyprland
+
+Clone the repo and link the QML files, standalone shims, and `bin/` into your Quickshell config:
+
+```bash
+git clone https://github.com/rover-001/lumania-shell.git
+cd lumania-shell
+
+mkdir -p ~/.config/quickshell/lumania
+ln -s "$PWD"/qml/* "$PWD"/standalone/* ~/.config/quickshell/lumania/
+ln -s "$PWD"/bin ~/.config/quickshell/bin
+```
+
+Start the shell:
+
+```bash
+quickshell -c lumania
+```
+
+To launch it automatically on login, add this to `~/.config/hypr/hyprland.conf`:
+
+```ini
+exec-once = quickshell -c lumania
+```
+
+### Option B: Omarchy plugin
+
+Install from the Omarchy plugin marketplace (or straight from git):
 
 ```bash
 omarchy plugin add https://github.com/rover-001/lumania-shell.git --enable
@@ -71,27 +100,30 @@ omarchy plugin add https://github.com/rover-001/lumania-shell.git --enable
 
 This clones the plugin into `~/.config/omarchy/plugins/lumania.island` and makes it the active bar. Plugins land disabled until you enable them, so you can drop `--enable` and read the code first, then run `omarchy plugin enable lumania.island`.
 
-**2. Helpers.** Prebuilt binaries ship for both `x86_64` and `aarch64` under `bin/<arch>/` (with automatic `uname -m` dispatchers at `bin/lumania-*`):
+### Helpers
+
+Prebuilt binaries ship for both `x86_64` and `aarch64` under `bin/<arch>/` (with automatic `uname -m` dispatchers at `bin/lumania-*`):
 - `bin/lumania-vis` reads audio from PipeWire and drives the visualizer
 - `bin/lumania-colors` picks accent colors from the current wallpaper
 - `bin/lumania-status` reports Wi-Fi, Bluetooth and battery state to the control center
 
 `bin/lumania-keyboard` is a plain bash helper (no build step) that pushes the wallpaper tone onto the keyboard backlight.
 
-The plugin calls them from its own folder, wherever it is installed. To rebuild them from source (after editing a `.rs` file):
+The shell calls them from its own `bin/` folder, wherever it is installed. To rebuild them from source (after editing a `.rs` file):
 
 ```bash
-cd ~/.config/omarchy/plugins/lumania.island && ./build.sh
+./build.sh
 ```
 
-**Settings and updates:** open the Lumania moon icon in the top-right tray. **Removing:** `omarchy plugin remove lumania.island`.
+**Settings and updates:** open the Lumania moon icon in the top-right tray. **Removing (Omarchy):** `omarchy plugin remove lumania.island`.
 
-**3. (Optional) Put the launcher scripts on your PATH and bind keys.**
+### (Optional) Launcher scripts & keybindings
 
 ```bash
 mkdir -p ~/.local/bin
+# Point LUMANIA_DIR at your clone (or ~/.config/omarchy/plugins/lumania.island)
 for s in lumania-search lumania-wallpaper lumania-focus; do
-  ln -sf ~/.config/omarchy/plugins/lumania.island/bin/$s ~/.local/bin/$s
+  ln -sf "$LUMANIA_DIR/bin/$s" ~/.local/bin/$s
 done
 ```
 
@@ -102,13 +134,12 @@ bind = SUPER, SPACE, exec, lumania-search
 bind = SUPER CTRL, SPACE, exec, lumania-wallpaper
 ```
 
-**4. Restart the shell.**
+### Restarting the shell
 
-```bash
-omarchy restart shell
-```
+- **Standalone Arch:** `pkill quickshell; quickshell -c lumania &`
+- **Omarchy:** `omarchy restart shell`
 
-## Controlling it from the terminal
+## Controlling it from the terminal (Omarchy)
 
 ```bash
 omarchy-shell lumania.search toggle
@@ -121,7 +152,7 @@ omarchy-shell lumania.control status wifi   # or bluetooth, audio
 
 Colors, frame thickness, corner radii and panel sizes live in `qml/FrameConfig.qml` and `~/.config/omarchy/lumania.json` (managed via Lumania Settings or the tray menu). Set `dynamicWallpaperColor: false` to use the fixed `borderColor` / `textColor` instead of wallpaper-derived colors.
 
-After editing, run `omarchy restart shell`. If you change a `.rs` file, re-run `./build.sh`.
+After editing, restart the shell (`pkill quickshell; quickshell -c lumania &` on standalone Arch, or `omarchy restart shell` on Omarchy). If you change a `.rs` file, re-run `./build.sh`.
 
 ## Dynamic Island widgets & now-playing
 
